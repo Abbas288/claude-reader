@@ -1,0 +1,2239 @@
+"""Floating player for the latest Claude Code response."""
+
+import asyncio
+import ctypes
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from collections import Counter
+from contextlib import asynccontextmanager
+from ctypes import wintypes
+from pathlib import Path
+from queue import SimpleQueue
+from tkinter import font as tkfont
+from tkinter import messagebox
+from typing import NamedTuple
+
+APP_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(APP_DIR))
+import reader_hook  # noqa: E402
+import reader_paths
+from reader_paths import AUDIO_CACHE, WEB_QUEUE
+import terminal_tabs as terminal
+from widget_surface import MINI, NORMAL, WidgetSurface, ViewState, menu_icon_data, round_popup
+
+if getattr(sys, "frozen", False):
+    # Use the same data directory as the standalone hook after packaging.
+    APP_DIR = Path.home() / ".claude" / "hooks"
+    reader_hook.LOG_FILE = APP_DIR / "reader.log"
+    reader_hook.COMMAND_FILE = APP_DIR / "reader.command"
+    terminal.BRIDGE = APP_DIR / "TerminalBridge.exe"
+    terminal.TAB_BINDINGS = APP_DIR / "tab_bindings.json"
+    terminal.SESSIONS = reader_paths.session_dir(APP_DIR)
+
+PREFERENCES = APP_DIR / "reader_preferences.json"
+
+
+class AudioRequest(NamedTuple):
+    source: str
+    modified_at: float | None
+    text: str
+
+    @property
+    def audio_key(self):
+        return self.source, self.text
+
+
+class AudioCache:
+    """Keep one finished recording per source with prefetch enabled."""
+
+    def __init__(self, root):
+        self.root = root
+
+    @staticmethod
+    def _hash(text):
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _file(self, key):
+        source, text = key
+        return self.root / self._hash(source) / (self._hash(reader_paths.CACHE_PREFIX + reader_hook.EDGE_VOICE + "\0" + text) + ".mp3")
+
+    def load(self, key, target):
+        try:
+            file = self._file(key)
+            if file.stat().st_size == 0:
+                return False
+            tmp = target.with_suffix(".tmp")
+            shutil.copyfile(file, tmp)
+            tmp.replace(target)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            reader_hook.log(f"Could not read cached audio: {error!r}")
+            return False
+
+    def save(self, key, audio):
+        file = self._file(key)
+        tmp = file.with_suffix(".tmp")
+        try:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(audio, tmp)
+            tmp.replace(file)
+            self._remove_audio(file.parent, keep=file)
+        except OSError as error:
+            reader_hook.log(f"Could not save audio: {error!r}")
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def clean(self, cached_sources):
+        keep = {self._hash(source) for source in cached_sources}
+        try:
+            for folder in self.root.glob("*"):
+                if (folder.name not in keep and re.fullmatch(r"[a-f0-9]{64}", folder.name)
+                        and not folder.is_symlink() and not folder.is_junction() and folder.is_dir()):
+                    self._remove_audio(folder)
+                    folder.rmdir()
+        except OSError as error:
+            reader_hook.log(f"Could not clear cached audio: {error!r}")
+
+    @staticmethod
+    def _remove_audio(folder, keep=None):
+        for file in folder.iterdir():
+            if file != keep and re.fullmatch(r"[a-f0-9]{64}\.(?:mp3|tmp)", file.name):
+                file.unlink(missing_ok=True)
+
+
+class SynthesisSlots:
+    """Prioritize manual playback when a synthesis slot becomes available."""
+
+    def __init__(self, active_key, count=3):
+        self._active_key = active_key
+        self._available = count
+        self._queue = []
+
+    @asynccontextmanager
+    async def slot(self, key):
+        ticket = asyncio.get_running_loop().create_future()
+        entry = (key, ticket)
+        self._queue.append(entry)
+        self._allocate()
+        try:
+            await ticket
+            yield
+        finally:
+            if entry in self._queue:
+                self._queue.remove(entry)
+            elif ticket.done() and not ticket.cancelled():
+                self._available += 1
+            self._allocate()
+
+    def _allocate(self):
+        while self._available and self._queue:
+            active = self._active_key()
+            i = next((i for i, (key, _) in enumerate(self._queue) if key == active), 0)
+            _, ticket = self._queue.pop(i)
+            if not ticket.cancelled():
+                self._available -= 1
+                ticket.set_result(None)
+
+SPEEDS = (0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
+
+
+def mp3_duration(file):
+    # Both Piper and Edge produce 48 kbit/s audio, or six bytes per millisecond.
+    try:
+        return file.stat().st_size // 6
+    except OSError:
+        return 0
+
+
+def format_time(ms):
+    minutes, seconds = divmod(ms // 1000, 60)
+    return f"{minutes}:{seconds:02d}"
+
+
+class Player:
+    """Prepare speech concurrently and play audio on a background thread."""
+
+    def __init__(self, *, web=False):
+        self._disk_cache = not web
+        self.alias_prefix = f"webreader{id(self)}x" if web else "reader"
+        self._lock = threading.RLock()
+        self._jump_ms = 0
+        self._position = 0
+        self._target_ms = self._duration = None
+        self._bookmarks = {}
+        self.speed = 1.0
+        self._gen = 0
+        self._state, self._source = "idle", None
+        self._paused = False
+        self._request = None
+        self._prefetch = {}
+        self._cached_sources = None
+        self._prefetch_states = {}
+        self._wakeup = None
+        self._thread = None
+        self._closed = False
+        self._invalid_audio = set()
+        self.listened = SimpleQueue()
+
+    def status(self):
+        with self._lock:
+            return ("paused" if self._paused else self._state), self._source
+
+    @property
+    def state(self):
+        return self.status()[0]
+
+    @property
+    def source(self):
+        return self.status()[1]
+
+    def start_playback(self, text, source, modified_at=None):
+        with self._lock:
+            if self._closed:
+                return
+            bookmark = self._bookmarks.pop(source, None)
+            self._target_ms = self._duration = None
+            self._position = 0
+            if bookmark and bookmark[:2] == (modified_at, AudioCache._hash(text)):
+                self._target_ms = bookmark[2]
+            self._jump_ms = 0
+            self._gen += 1
+            self._paused = False
+            self._state, self._source = "loading", source
+            self._request = AudioRequest(source, modified_at, text)
+            self._start_engine()
+
+    def prefetch(self, requests, cached_sources=()):
+        cached_sources = frozenset(cached_sources)
+        with self._lock:
+            if self._closed or (requests == self._prefetch and cached_sources == self._cached_sources):
+                return
+            cache_selection_changed = cached_sources != self._cached_sources
+            self._cached_sources = cached_sources
+            self._prefetch = requests.copy()
+            self._prefetch_states = {
+                job.audio_key: self._prefetch_states.get(job.audio_key, "loading") for job in requests.values()
+            }
+            if requests:
+                self._start_engine()
+            elif self._thread is not None:
+                self._wake_engine()
+            elif cache_selection_changed and self._disk_cache:
+                try:
+                    has_cached_audio = AUDIO_CACHE.is_dir() and any(AUDIO_CACHE.iterdir())
+                except OSError as error:
+                    reader_hook.log(f"Could not check the audio cache: {error!r}")
+                else:
+                    if has_cached_audio:
+                        self._start_engine()
+
+    def prefetch_state(self, request):
+        with self._lock:
+            return self._prefetch_states.get(request.audio_key) if request is not None else None
+
+    def _selected_audio_key(self):
+        with self._lock:
+            return self._request.audio_key if self._request is not None else None
+
+    def _start_engine(self):
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._worker, name="Speech playback", daemon=True)
+            self._thread.start()
+        self._wake_engine()
+
+    def _wake_engine(self):
+        if self._wakeup is not None:
+            loop, signal = self._wakeup
+            loop.call_soon_threadsafe(signal.set)
+
+    def playback_time(self):
+        with self._lock:
+            timestamp = self._position if self._target_ms is None else self._target_ms
+            timestamp = max(0, timestamp + self._jump_ms)
+            return (min(timestamp, self._duration) if self._duration else timestamp), self._duration
+
+    def seek_to(self, ms):
+        with self._lock:
+            if self._state in ("playing", "loading"):
+                self._target_ms = max(0, min(ms, self._duration - 1) if self._duration else ms)
+                self._jump_ms = 0
+
+    def leave_source(self):
+        with self._lock:
+            response = self._request
+            timestamp, duration = self.playback_time()
+            if response and timestamp and (not duration or timestamp < duration):
+                self._bookmarks[response.source] = (response.modified_at, AudioCache._hash(response.text), timestamp)
+            self.stop()
+
+    def forget_position(self, source):
+        with self._lock:
+            if self._bookmarks.pop(source, None):
+                self._wake_engine()
+
+    def saved_position(self, source, modified_at):
+        with self._lock:
+            bookmark = self._bookmarks.get(source)
+            return bookmark[2] if bookmark and bookmark[0] == modified_at else None
+
+    def stop(self):
+        with self._lock:
+            self._jump_ms = 0
+            self._position = 0
+            self._target_ms = self._duration = None
+            self._gen += 1
+            self._request = None
+            self._paused = False
+            self._state, self._source = "idle", None
+            self._wake_engine()
+
+    def shutdown(self):
+        with self._lock:
+            self.stop()
+            self._closed = True
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout=1)
+
+    def jump_by(self, seconds):
+        with self._lock:
+            if self._state in ("playing", "loading"):
+                self._jump_ms += seconds * 1000
+
+    def set_speed(self, speed):
+        with self._lock:
+            if speed in SPEEDS:
+                self.speed = speed
+
+    def toggle_pause(self):
+        with self._lock:
+            if self._state in ("loading", "playing"):
+                self._paused = not self._paused
+
+    def _is_current(self, gen):
+        with self._lock:
+            return gen == self._gen
+
+    def _worker(self):
+        try:
+            reader_hook.TMP.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=f"gui_{os.getpid()}_", dir=reader_hook.TMP) as folder:
+                asyncio.run(self._engine(Path(folder)))
+        except Exception as error:
+            reader_hook.log(f"Audio engine stopped: {error!r}")
+            with self._lock:
+                self._state = "error"
+                self._prefetch_states = dict.fromkeys((job.audio_key for job in self._prefetch.values()), "error")
+                self._request = None
+                self._paused = False
+        finally:
+            with self._lock:
+                self._thread = self._wakeup = None
+
+    async def _engine(self, folder):
+        signal = asyncio.Event()
+        with self._lock:
+            self._wakeup = (asyncio.get_running_loop(), signal)
+        slots = SynthesisSlots(self._selected_audio_key)
+        cache = AudioCache(AUDIO_CACHE)
+        audio_jobs = {}
+        clips = {}
+        completed = {}
+        saved_items = {}
+        previous_cache_selection = last_manual = None
+        playback, playback_generation = None, None
+        try:
+            while True:
+                signal.clear()
+                with self._lock:
+                    gen, closed = self._gen, self._closed
+                    request, background = self._request, self._prefetch
+                    bookmarks = dict(list(self._bookmarks.items())[-4:])
+                    cached_sources = self._cached_sources or frozenset()
+                new_playback = gen != playback_generation
+                if playback is not None and (new_playback or closed):
+                    playback.cancel()
+                    await asyncio.gather(playback, return_exceptions=True)
+                    playback = None
+                if closed:
+                    return
+                selected = request.audio_key if request is not None else None
+                if self._disk_cache and cached_sources != previous_cache_selection:
+                    cache.clean(cached_sources)
+                    saved_items = {n: job for n, job in saved_items.items() if n in cached_sources}
+                    previous_cache_selection = cached_sources
+                if new_playback and selected is not None and request.source not in background:
+                    last_manual = selected
+                if last_manual is not None and last_manual != selected:
+                    entry = audio_jobs.get(last_manual)
+                    if entry is None or not entry[1].done() or entry[1].cancelled() or entry[1].exception() is not None:
+                        last_manual = None
+                # Keep the previous recording until its replacement is ready.
+                completed = {source: job for source, job in completed.items() if source in background}
+                states = {}
+                for source, current_item in background.items():
+                    job = current_item.audio_key
+                    if job not in audio_jobs or not audio_jobs[job][1].done():
+                        states[job] = "playable" if job in clips and 0 in clips[job][0] else "loading"
+                    else:
+                        task = audio_jobs[job][1]
+                        if task.cancelled() or task.exception() is not None:
+                            states[job] = "error"
+                        else:
+                            states[job] = "ready"
+                            completed[source] = job
+                            if source in cached_sources and saved_items.get(source) != job:
+                                cache.save(job, task.result())
+                                saved_items[source] = job
+                keep = {job.audio_key for job in background.values()} | set(completed.values()) | {selected, last_manual}
+                # Reuse finished audio without starting a background synthesis job.
+                for job, (_, task) in audio_jobs.items():
+                    if (job[0] in bookmarks and task.done() and not task.cancelled()
+                            and task.exception() is None and AudioCache._hash(job[1]) == bookmarks[job[0]][1]):
+                        keep.add(job)
+                for job, (directory, task) in list(audio_jobs.items()):
+                    retry = (job == selected and new_playback and task.done()
+                                   and (task.cancelled() or task.exception() is not None or job in self._invalid_audio))
+                    if job not in keep or retry:
+                        self._invalid_audio.discard(job)
+                        if saved_items.get(job[0]) == job:
+                            saved_items.pop(job[0])
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                        shutil.rmtree(directory, ignore_errors=True)
+                        del audio_jobs[job]
+                        del clips[job]
+                        if retry and job in states:
+                            states[job] = "loading"
+                with self._lock:
+                    if (gen != self._gen or request != self._request or background is not self._prefetch
+                            or self._closed):
+                        continue
+                    self._prefetch_states = states
+                for current_item in (request, *background.values()):
+                    if current_item is None:
+                        continue
+                    job = current_item.audio_key
+                    if job not in audio_jobs:
+                        directory = Path(tempfile.mkdtemp(dir=folder))
+                        clips[job] = ({}, asyncio.Event())
+                        parts, ready = clips[job]
+                        task = asyncio.create_task(self._build_audio(job, directory, slots, cache, parts, ready))
+                        task.add_done_callback(lambda _, signal=ready: signal.set())
+                        task.add_done_callback(lambda _: signal.set())
+                        audio_jobs[job] = (directory, task)
+                if request is not None and new_playback:
+                    task = audio_jobs[selected][1]
+                    playback = asyncio.create_task(self._run_playback(gen, request, task, *clips[selected]))
+                playback_generation = gen
+                await signal.wait()
+        finally:
+            tasks = [task for _, task in audio_jobs.values()]
+            if playback is not None:
+                tasks.append(playback)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            with self._lock:
+                self._wakeup = None
+
+    async def _build_audio(self, key, folder, slots, cache, clips, ready):
+        async def build_chunk(index, chunk_text):
+            async with slots.slot(key):
+                with self._lock:
+                    background = self._prefetch.get(source)
+                    if self._closed or (key != self._selected_audio_key() and
+                                        (background is None or key != background.audio_key)):
+                        raise asyncio.CancelledError
+                files = await self._synthesize(chunk_text, folder / f"chunk-{index}.mp3")
+                clips[index] = files
+                if index == 0:
+                    with self._lock:
+                        if key in self._prefetch_states:
+                            self._prefetch_states[key] = "playable"
+                ready.set()
+                return files
+
+        source, text = key
+        audio = folder / "response.mp3"
+        with self._lock:
+            can_load = source in (self._cached_sources or ())
+        if can_load and cache.load(key, audio):
+            return audio
+        try:
+            chunks = reader_hook.split_text(text)
+            if not chunks:
+                raise ValueError("No text to read")
+            parts = []
+            async with reader_hook.voice_session() as voice:
+                voice.allow_edge = not source.startswith('web-local:')
+                for index, bit in enumerate(chunks):
+                    parts.append(await build_chunk(index, bit))
+            temporary = audio.with_suffix(".tmp")
+            with temporary.open("wb") as output:
+                for chunk_clips in parts:
+                    for file in chunk_clips:
+                        with file.open("rb") as source_file:
+                            shutil.copyfileobj(source_file, output)
+            temporary.replace(audio)
+            return audio
+        except Exception as error:
+            causes = error.exceptions if isinstance(error, ExceptionGroup) else (error,)
+            reader_hook.log(f"Could not synthesize the response: {causes!r}")
+            raise
+
+    async def _synthesize(self, text, file, split_on_failure=True):
+        from aiohttp import ClientConnectionError, ClientResponseError
+        from edge_tts.exceptions import ConnectionClosedBeforeAudio, IncompleteAudio, NoAudioReceived, WebSocketError
+
+        for attempt in range(3):
+            try:
+                await asyncio.wait_for(reader_hook.synthesize(text, file), timeout=30 + len(text)/12)
+                try:
+                    size = file.stat().st_size
+                except FileNotFoundError:
+                    size = 0
+                if size == 0:
+                    raise NoAudioReceived("Speech synthesis returned an empty audio file")
+                return [file]
+            except ClientResponseError as error:
+                last_error = error
+                if not (error.status == 429 or 500 <= error.status < 600):
+                    raise
+            except (ClientConnectionError, ConnectionError, TimeoutError, ConnectionClosedBeforeAudio,
+                    IncompleteAudio, NoAudioReceived, WebSocketError) as error:
+                last_error = error
+            file.unlink(missing_ok=True)
+            if attempt == 2:
+                if not split_on_failure or len(text) < 100:
+                    raise RuntimeError(f"Speech synthesis failed after three attempts ({reader_hook.EDGE_VOICE}, {type(last_error).__name__})") from last_error
+                files = []
+                for i, chunk_text in enumerate(reader_hook.split_text(text, (len(text)+1)//2)):
+                    chunk_file = file.with_name(f"{file.stem}_{i}.mp3")
+                    files.extend(await self._synthesize(chunk_text, chunk_file, False))
+                return files
+            await asyncio.sleep(0.4 * (2 ** attempt))
+
+    async def _playlist(self, task, clips, ready):
+        if task.done():
+            yield task.result()
+            return
+        index = 0
+        while True:
+            if task.done():
+                audio = task.result()
+                if not clips:  # Disk cache hit.
+                    yield audio
+                    return
+                if index == len(clips):
+                    return
+            if index in clips:
+                for file in clips[index]:
+                    yield file
+                index += 1
+            else:
+                ready.clear()
+                await ready.wait()
+
+    async def _run_playback(self, gen, request, task, clips, ready):
+        state = "idle"
+        playlist = self._playlist(task, clips, ready)
+        upcoming = None
+        files = []
+        boundaries = [0]
+        index = start = 0
+        def on_ready(job):
+            if not job.cancelled() and job.exception() is None:
+                duration = mp3_duration(job.result())
+                with self._lock:
+                    if self._gen == gen:
+                        self._duration = duration or None
+
+        task.add_done_callback(on_ready)
+        try:
+            while self._is_current(gen):
+                if index == len(files):
+                    if upcoming is None:
+                        upcoming = asyncio.create_task(anext(playlist, None))
+                    if not upcoming.done():
+                        await asyncio.wait([upcoming], timeout=0.05)
+                    if not upcoming.done():
+                        with self._lock:
+                            if self._gen != gen:
+                                return
+                            if self._target_ms is not None:
+                                start = self._target_ms - boundaries[index]
+                                self._target_ms = None
+                            start += self._jump_ms
+                            self._jump_ms = 0
+                            self._position = max(0, boundaries[index] + start)
+                        if start < 0 and index:
+                            index -= 1
+                        else:
+                            start = max(start, 0)
+                        continue
+                    file = upcoming.result()
+                    upcoming = None
+                    if file is None:
+                        break
+                    files.append(file)
+                    boundaries.append(boundaries[-1] + mp3_duration(file))
+                try:
+                    with self._lock:
+                        if self._gen != gen:
+                            return
+                        base, end = boundaries[index:index+2]
+                        self._position = max(0, (end if start < 0 else base) + start)
+                        # Skip intermediate clips without opening them in MCI.
+                        if self._target_ms is None and not self._jump_ms and end > base:
+                            if start >= end - base:
+                                start -= end - base
+                                index += 1
+                                continue
+                            if start < base - end and index:
+                                start += end - base
+                                index -= 1
+                                continue
+                    result = await self._play_clip(gen, files[index], index, request.modified_at, start, base)
+                    if isinstance(result, tuple):
+                        direction, start = result
+                        index += direction
+                    else:
+                        index += 1
+                        start = 0
+                except RuntimeError as error:
+                    if "open" in str(error):
+                        self._invalid_audio.add(request.audio_key)
+                        AudioCache(AUDIO_CACHE)._file(request.audio_key).unlink(missing_ok=True)
+                    raise
+        except Exception as error:
+            if self._is_current(gen):
+                reader_hook.log(f"Playback stopped: {error!r}")
+                state = "error"
+        finally:
+            task.remove_done_callback(on_ready)
+            if upcoming is not None:
+                upcoming.cancel()
+                await asyncio.gather(upcoming, return_exceptions=True)
+            await playlist.aclose()
+            with self._lock:
+                if self._gen == gen:
+                    self._request = None
+                    self._position = self._jump_ms = 0
+                    self._target_ms = self._duration = None
+                    self._state = state
+                    self._paused = False
+                    if state == "idle":
+                        self._source = None
+                    self._wake_engine()
+
+    async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0):
+        alias = f"{self.alias_prefix}{gen}_{index}"
+        reader_hook.mci(f'open "{mp3}" type mpegvideo alias {alias}')
+        try:
+            started = heard = False
+            set_speed = 1.0
+            deadline = 0
+            next_sample = 0
+            while True:
+                with self._lock:
+                    if self._gen != gen:
+                        return False
+                    paused, speed, jump = self._paused, self.speed, self._jump_ms
+                    absolute = self._target_ms
+                    self._target_ms = None
+                    self._jump_ms = 0
+                if jump or start or absolute is not None:
+                    duration = int(reader_hook.mci(f"status {alias} length"))
+                    if absolute is not None:
+                        position = absolute - base
+                    elif start:
+                        position = duration + start if start < 0 else start
+                    else:
+                        position = int(reader_hook.mci(f"status {alias} position"))
+                    target = position + jump
+                    with self._lock:
+                        if self._gen != gen:
+                            return False
+                        self._position = max(0, base + target)
+                    if target < 0 and index:
+                        return -1, target
+                    if target >= duration:
+                        return 1, target - duration
+                    reader_hook.mci(f"seek {alias} to {max(0, target)}")
+                    start = 0
+                    started = False
+                    next_sample = 0
+                if speed != set_speed:
+                    reader_hook.mci(f"set {alias} speed {round(speed * 1000)}")
+                    set_speed = speed
+                if not started:
+                    if not paused:
+                        reader_hook.mci(f"play {alias}")
+                        started = True
+                        deadline = time.monotonic() + 2
+                    else:
+                        await asyncio.sleep(0.05)
+                        continue
+                status = reader_hook.mci(f"status {alias} mode")
+                if status == "playing" and (paused or time.monotonic() >= next_sample):
+                    next_sample = time.monotonic() + 0.15
+                    try:
+                        position = int(reader_hook.mci(f"status {alias} position"))
+                    except (RuntimeError, ValueError):
+                        pass  # A missed position sample must not interrupt playback.
+                    else:
+                        with self._lock:
+                            if self._gen == gen:
+                                self._position = base + position
+                # A short clip may finish before the first status check.
+                short_clip_finished = False
+                if status == "stopped" and not heard:
+                    try:
+                        position = reader_hook.mci(f"status {alias} position")
+                        duration = reader_hook.mci(f"status {alias} length")
+                        short_clip_finished = int(position) >= int(duration) > 0
+                    except (RuntimeError, ValueError):
+                        pass
+                if (status == "playing" or short_clip_finished) and not heard:
+                    heard = True
+                    with self._lock:
+                        if self._gen == gen:
+                            if self._state == "loading" and modified_at is not None:
+                                self.listened.put((self._source, modified_at))
+                            self._state = "playing"
+                if status == "stopped" and heard:
+                    return True
+                if paused and status == "playing":
+                    try:
+                        reader_hook.mci(f"pause {alias}")
+                    except RuntimeError:
+                        if reader_hook.mci(f"status {alias} mode") == "stopped":
+                            return True
+                        raise
+                elif not paused and status == "paused":
+                    reader_hook.mci(f"resume {alias}")
+                if not heard and time.monotonic() > deadline:
+                    raise RuntimeError(f"MCI did not start playback ({status})")
+                await asyncio.sleep(0.05)
+        finally:
+            reader_hook.mci(f"close {alias}")
+
+
+class Source(NamedTuple):
+    name: str
+    file: Path
+    modified_at: float
+    previous_key: str | None = None
+    file_id: int = 0
+
+
+def list_sources(tabs=None):
+    if tabs is not None:
+        result = {}
+        for tab, name in tabs.items():
+            file = terminal.tab_file(reader_hook.TEXT_DIR, tab)
+            try:
+                stat = file.stat()
+                timestamp, identity = stat.st_mtime, stat.st_ino
+            except OSError:
+                timestamp, identity = 0, 0
+            try:
+                previous = terminal.session_file(tab).read_text(encoding="ascii").strip()
+            except (OSError, ValueError):
+                previous = ""
+            key = "@" + previous if re.fullmatch(r"[a-f0-9]{24}", previous) else None
+            result[terminal.source_key(tab)] = Source(name or f"Claude {file.stem}", file, timestamp, key, identity)
+        count = Counter(k.previous_key for k in result.values() if k.previous_key is not None)
+        unique = {key for key, n in count.items() if n == 1}
+        if unique:
+            fallback_responses = file_sources(unique)
+            for key, source in result.items():
+                fallback = fallback_responses.get(source.previous_key)
+                if fallback is not None and fallback.modified_at > source.modified_at:
+                    result[key] = source._replace(file=fallback.file, modified_at=fallback.modified_at, file_id=fallback.file_id)
+        return result
+    result = file_sources()
+    latest = {}
+    for key, source in result.items():
+        if key.startswith("@"):
+            name = source.name.casefold()
+            latest[name] = max(source.modified_at, latest.get(name, 0))
+    return {
+        key: source for key, source in result.items()
+        if key.startswith("@") or latest.get(source.name.casefold(), -1) < source.modified_at
+    }
+
+
+def file_sources(sessions=None):
+    """Find the latest file for each source key, even after a rename."""
+    result = {}
+    pattern = "*.txt" if sessions is None else "*--*.txt"
+    for file in reader_hook.TEXT_DIR.glob(pattern):
+        name = key = file.stem
+        session = re.fullmatch(r"(.+)--([a-f0-9]{24})", name)
+        if session:
+            name, code = session.groups()
+            key = "@" + code
+        if sessions is not None and key not in sessions:
+            continue
+        try:
+            stat = file.stat()
+            modified_at = stat.st_mtime
+        except OSError:
+            continue
+        source = Source(name, file, modified_at, file_id=stat.st_ino)
+        previous = result.get(key)
+        if previous is None or (modified_at, file.name) > (previous.modified_at, previous.file.name):
+            result[key] = source
+    return result
+
+
+def source_names(sources):
+    count = Counter(source.name.casefold() for source in sources.values())
+    numbers = Counter()
+    labels = {}
+    for key, source in sorted(sources.items()):
+        group = source.name.casefold()
+        if count[group] > 1:
+            numbers[group] += 1
+            while f"{group} · {numbers[group]}" in count:
+                numbers[group] += 1
+            labels[key] = f"{source.name} · {numbers[group]}"
+        else:
+            labels[key] = source.name
+    return labels
+
+
+def single_instance():
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+    create.restype = wintypes.HANDLE
+    handle = create(None, False, "ClaudeLasUppGui")
+    return bool(handle) and ctypes.get_last_error() != 183
+
+
+class MonitorInfo(ctypes.Structure):
+    _fields_ = (("size", wintypes.DWORD), ("screen", wintypes.RECT),
+                ("work_area", wintypes.RECT), ("flags", wintypes.DWORD))
+
+
+user32 = ctypes.windll.user32
+user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, ctypes.c_void_p)
+user32.LoadCursorW.restype = wintypes.HANDLE
+user32.SetCursor.argtypes = (wintypes.HANDLE,)
+user32.SetCursor.restype = wintypes.HANDLE
+user32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetDpiForWindow.argtypes = (wintypes.HWND,)
+user32.GetDpiForWindow.restype = wintypes.UINT
+user32.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+user32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.POINTER(MonitorInfo))
+user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wintypes.UINT)
+user32.SetProcessDpiAwarenessContext.argtypes = (ctypes.c_void_p,)
+
+
+def window_handle(window):
+    handle = window.winfo_id()
+    return user32.GetAncestor(handle, 2) or handle  # GA_ROOT
+
+
+def work_area(window):
+    screen = user32.MonitorFromWindow(window_handle(window), 2)  # Nearest monitor.
+    info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+    if user32.GetMonitorInfoW(screen, ctypes.byref(info)):
+        surface = info.work_area
+        return surface.left, surface.top, surface.right, surface.bottom
+    return 0, 0, window.winfo_screenwidth(), window.winfo_screenheight()
+
+
+def move_window(window, x, y):
+    user32.SetWindowPos(window_handle(window), None, x, y, 0, 0, 0x0015)
+
+
+class Controller:
+    def __init__(self, terminal_watcher=None):
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        self.root = tk.Tk()
+        self._closing = False
+        self._refresh_timer = self._topmost_timer = None
+        self.root.report_callback_exception = self.log_ui_error
+        self.root.configure(cursor="hand2")
+        self.hand_cursor = user32.LoadCursorW(None, 32649)  # IDC_HAND
+        self.root.title("Claude Reader")
+        icon = Path(__file__).with_name("Claude-reader.ico")
+        if icon.is_file():
+            self.root.iconbitmap(default=str(icon))
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+        self.root.geometry("1x1")
+        self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
+        self.player = Player()
+        self._claude_player = self.player
+        self._web_players = {}
+        self._web_sources = {}
+        self._web_requests = {}
+        self.terminal_watcher = terminal_watcher
+        self.preferences = self.load_preferences()
+        self.player.set_speed(self.preferences.get("speed", 1.0))
+        self.compact = self.preferences.get("compact") is not False
+        self.autoplay = self.preferences.get("autoplay") is True
+        self.listened = self.preferences.get("listened", {})
+        self.selected = self.preferences.get("selected")
+        initial_sources = self.get_windows_and_files()
+        self._awaiting_tabs = initial_sources is None
+        self.sources = initial_sources or {}
+        saved_selection = self.preferences.get("prefetch_sources")
+        migrate = "prefetch_sources" not in self.preferences and self.preferences.get("prefetch_all") is True
+        self.prefetch_sources = {n for n in saved_selection if isinstance(n, str)} if isinstance(saved_selection, list) else set()
+        self._pending_migration = migrate and self._awaiting_tabs
+        if migrate:
+            self.prefetch_sources.update(self.sources)
+        self.names = source_names(self.sources)
+        self.select_default()
+        self.press = self.hover = self.tips = self._tooltip_timer = self.menu = self._read_error = None
+        self._refresh_menu = self._pending_autoplay = self._played_version = None
+        self._audio_requests = {}
+        self._last_seen = self.selected, self.sources.get(self.selected)
+        self.dragging = False
+        self.scale = 0
+        self.layout = None
+        self.backdrop = tk.Canvas(self.root, bg="black", highlightthickness=0, bd=0, cursor="hand2")
+        self.backdrop.pack(fill="both", expand=True)
+        self.root.update_idletasks()
+        self.surface = WidgetSurface(window_handle(self.root))
+        self.rescale()
+        self.place_widget()
+        self.rescale()
+        # The top-level binding receives both frame and canvas events.
+        for event, function in (("<ButtonPress-1>", self.on_press), ("<B1-Motion>", self.on_drag),
+                                   ("<ButtonRelease-1>", self.on_release), ("<Enter>", self.on_motion),
+                                   ("<Motion>", self.on_motion), ("<Button-3>", self.show_menu)):
+            self.root.bind(event, function)
+        self.register_hotkey()
+        self.bind_playback_keys(self.root)
+        self.root.bind_all("<F1>", self.show_help)
+        self.root.bind("<MouseWheel>", self.on_playback_wheel)
+        self.root.bind("<Leave>", lambda e: self.set_hover(None))
+        self.update()
+        self.keep_on_top()
+        if migrate and not self._pending_migration:
+            self.save()
+
+    def load_preferences(self):
+        data = reader_paths.load_preferences(PREFERENCES)
+        listened = data.get("listened")
+        data["listened"] = {k: v for k, v in listened.items() if isinstance(v, (int, float))} if isinstance(listened, dict) else {}
+        if not isinstance(data.get("selected"), str):
+            data["selected"] = None
+        return data
+
+    def save(self):
+        data = {"pos": [self.root.winfo_rootx(), self.root.winfo_rooty()], "selected": self.selected,
+                "listened": {n:t for n,t in self.listened.items() if n not in self._web_sources}, "compact": self.compact,
+                "prefetch_sources": sorted(self.prefetch_sources - self._web_sources.keys()), "autoplay": self.autoplay, "speed": self.player.speed}
+        if self._pending_migration:
+            data.pop("prefetch_sources")
+            data["prefetch_all"] = True
+        try:
+            reader_hook.write_atomic(PREFERENCES, json.dumps(data, ensure_ascii=False))
+        except OSError as error:
+            reader_hook.log(f"Could not save widget preferences: {error!r}")
+
+    def select_default(self):
+        if self.selected not in self.sources:
+            saved = self.selected or self.preferences.get("selected")
+            old_name = (saved or "").casefold()
+            self.selected = max(self.sources, key=lambda n: (
+                n == saved or self.sources[n].previous_key == saved and saved is not None,
+                self.sources[n].name.casefold() == old_name, self.sources[n].modified_at),
+                default=None)
+
+    def has_response(self):
+        source = self.sources.get(self.selected)
+        return source is not None and source.modified_at > 0
+
+    def unread(self, key):
+        source = self.sources.get(key)
+        return source is not None and source.modified_at > self.listened.get(key, 0)
+
+    def sorted_sources(self):
+        return sorted(self.names, key=lambda n: self.names[n].casefold())
+
+    def switch_source(self, name=None):
+        if not self.sources:
+            return
+        if name is None:
+            names = self.sorted_sources()
+            i = names.index(self.selected) if self.selected in names else -1
+            name = names[(i + 1) % len(names)]
+        if name in self.sources and self.selected != name:
+            web = name in self._web_sources
+            if web and name not in self._web_players:
+                self._web_players[name] = Player(web=True)
+            new_item = self._web_players[name] if web else self._claude_player
+            if new_item is not self.player:
+                if self.player.state in ("playing", "loading"):
+                    self.player.toggle_pause()
+                new_item.set_speed(self.player.speed)
+                self.player = new_item
+            if self.player.source not in (None, name):
+                self.player.leave_source()
+            self.selected = name
+            self._read_error = None
+            self.reset_autoplay()
+            self.update_automation()
+            self.save()
+            self.redraw()
+
+    def remove_web_source(self, key):
+        if key not in self._web_sources:
+            return
+        engine = self._web_players.pop(key, None)
+        if engine is not None:
+            engine.shutdown()
+        del self._web_sources[key]
+        del self._web_requests[key]
+        self.prefetch_sources.discard(key)
+        self._audio_requests.pop(key, None)
+        self.listened.pop(key, None)
+        self.sources.pop(key, None)
+        self.names = source_names(self.sources)
+        if self.selected == key:
+            self.selected = None
+            self._claude_player.set_speed(self.player.speed)
+            self.player = self._claude_player
+            if self.sources:
+                previous = self.player.source
+                self.switch_source(previous if previous in self.sources else self.sorted_sources()[0])
+                return
+            self.reset_autoplay()
+        self.update_automation()
+        self.save()
+        self.redraw()
+
+    def reset_autoplay(self):
+        self._last_seen = self.selected, self.sources.get(self.selected)
+        self._pending_autoplay = None
+
+    def toggle_autoplay(self):
+        enable = not self.autoplay
+        if enable:
+            text = "NST will read new responses from the selected window automatically. If NST fails, the remaining clips will be sent to Microsoft for speech synthesis."
+            if not messagebox.askyesno("Enable autoplay?", text, parent=self.root):
+                return
+        self.autoplay = enable
+        self.refresh_sources()
+        self.reset_autoplay()
+        self.update_automation()
+        self.save()
+
+    def toggle_source_prefetch(self, key):
+        if key in self.prefetch_sources:
+            self.prefetch_sources.remove(key)
+        else:
+            text = f"Responses from {self.names[key]} will be prepared locally with NST. If NST fails, the remaining clips will be sent to Microsoft for speech synthesis."
+            if not messagebox.askyesno("Prefetch audio for this window?", text, parent=self.menu or self.root):
+                return
+            self.prefetch_sources.add(key)
+        self.update_automation()
+        self.save()
+        if self._refresh_menu is not None:
+            self._refresh_menu(True)
+
+    def stop_playback(self):
+        self.refresh_sources()
+        self.player.forget_position(self.selected)
+        self.reset_autoplay()
+        if self.selected not in self.prefetch_sources:
+            self._audio_requests.pop(self.selected, None)
+        self.player.stop()
+        self.update_automation()
+
+    def rescale(self):
+        dpi = user32.GetDpiForWindow(window_handle(self.root)) or 96
+        s = dpi / 96
+        layout = MINI if self.compact else NORMAL
+        if s == self.scale and layout == self.layout:
+            return False
+        self.scale, self.layout = s, layout
+        self.surface.resize(layout, s)
+        self.width, self.height = self.surface.width, self.surface.height
+        self.backdrop.configure(width=self.width, height=self.height)
+        self.root.geometry(f"{self.width}x{self.height}")
+        self.text_font = tkfont.Font(self.root, family="Segoe UI Semibold", size=-round(12 * s))
+        self._label = None
+        self.root.update_idletasks()
+        self.redraw()
+        return True
+
+    def toggle_size(self):
+        right = self.root.winfo_rootx() + self.width
+        y = self.root.winfo_rooty()
+        self.compact = not self.compact
+        self.rescale()
+        self.move_widget(right-self.width, y)
+        self.keep_on_screen()
+        self.save()
+        self.redraw()
+
+    def button_at(self, x, y):
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return None
+        if x < self.layout.source_right * self.scale:
+            return "source"
+        return "play" if x < self.layout.play_right * self.scale else "stop"
+
+    def set_hover(self, name):
+        if name == self.hover:
+            return
+        self.hover = name
+        self.hide_tip()
+        self.redraw()
+        if name == "source":
+            self._tooltip_timer = self.root.after(220, self.open_on_hover)
+        elif name:
+            self._tooltip_timer = self.root.after(450, lambda: self.show_tip(name))
+
+    def register_hotkey(self):
+        self._hotkey_focus = threading.Event()
+        self._hotkey_thread = None
+        hwnd = window_handle(self.root)
+        def watch():
+            if not user32.RegisterHotKey(None, 1, 0x4000 | 0x0001 | 0x0002, ord("U")):
+                reader_hook.log("Could not register Ctrl+Alt+U.")
+                return
+            try:
+                self._hotkey_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+                msg = wintypes.MSG()
+                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    if msg.message == 0x0312:
+                        user32.SetForegroundWindow(hwnd)
+                        self._hotkey_focus.set()
+            finally:
+                user32.UnregisterHotKey(None, 1)
+        threading.Thread(target=watch, name="Widget hotkey", daemon=True).start()
+
+    def bind_playback_keys(self, window):
+        def command(e):
+            key_name = e.keysym
+            if key_name == "space":
+                # Keep normal activation for buttons focused with Tab.
+                if isinstance(e.widget, tk.Button):
+                    return
+                self.play_pause()
+            elif key_name in ("Left", "Right"):
+                self.player.jump_by(-10 if key_name == "Left" else 10)
+            elif key_name == "Home":
+                self.player.seek_to(0)
+            elif key_name in ("plus", "minus", "KP_Add", "KP_Subtract"):
+                step = 1 if key_name in ("plus", "KP_Add") else -1
+                i = SPEEDS.index(self.player.speed)
+                self.choose_speed(SPEEDS[max(0, min(len(SPEEDS)-1, i+step))])
+                if self._refresh_menu:
+                    self._refresh_menu(False)
+            else:
+                if self.menu is not None:
+                    self.close_menu(self.menu)
+                self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty(),
+                                actions=key_name == "F10")
+            return "break"
+        for key_name in ("space", "Left", "Right", "Home", "plus", "minus", "KP_Add", "KP_Subtract", "Down", "Shift-F10"):
+            window.bind(f"<{key_name}>", command)
+
+    def open_on_hover(self):
+        self._tooltip_timer = None
+        if self.hover == "source" and self.menu is None and self.press is None:
+            self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty()+self.height, via_hover=True)
+
+    def tooltip_text(self, name):
+        selected = self.names.get(self.selected)
+        state, source = self.player.status()
+        prepared = self.player.prefetch_state(self._audio_requests.get(self.selected))
+        if name == "stop":
+            return "Stop playback (Ctrl+Alt+Q)"
+        if self._read_error == self.selected and self.selected:
+            return "Could not read the response. Click to retry."
+        if self.has_response():
+            timestamp = self.player.saved_position(self.selected, self.sources[self.selected].modified_at)
+            if timestamp:
+                return f"Resume at {format_time(timestamp)} · {selected}"
+        if source == self.selected:
+            messages = {"playing": "Pause · Scroll ±10 s · Right-click for time and speed", "paused": "Resume · Scroll ±10 s · Right-click for time and speed", "loading": "Preparing audio. Click to pause.",
+                      "error": "Playback stopped. Click to retry."}
+            if state == "loading" and prepared is None and self.selected not in self.prefetch_sources:
+                return "Preparing audio on demand. Prefetch is off."
+            if state in messages:
+                return messages[state]
+        if prepared == "loading":
+            return "Preparing audio in the background"
+        if prepared == "error":
+            return "Could not prepare audio. Click to retry."
+        return f"Read the latest response from {selected}" if self.has_response() else "No responses to read yet"
+
+    def audio_status_text(self):
+        selected_sources = self.prefetch_sources & self.sources.keys()
+        if not selected_sources:
+            return "Prefetch off"
+        states = Counter(self._web_players.get(n, self._claude_player).prefetch_state(self._audio_requests.get(n)) for n in selected_sources)
+        text = f"Prefetch · {states['ready']}/{len(selected_sources)} ready"
+        return f"{text} · {states['error']} failed" if states["error"] else text
+
+    def show_tip(self, name):
+        self._tooltip_timer = None
+        if self.hover != name or self.tips or self.press or self.menu:
+            return
+        t = tk.Toplevel(self.root)
+        t.overrideredirect(True)
+        t.attributes("-topmost", True)
+        self.tips = t
+        self._tooltip_label = tk.Label(t, bg="#242424", fg="white", padx=round(8*self.scale), pady=round(4*self.scale), justify="left",
+                                  wraplength=round(280 * self.scale), font=self.text_font)
+        self._tooltip_label.pack()
+        self.update_tip()
+
+    def update_tip(self):
+        t = self.tips
+        if t is None or self.hover is None:
+            return
+        text = self.tooltip_text(self.hover)
+        if self.hover == "play":
+            text += "\nKeyboard: Ctrl+Alt+U"
+        if self._tooltip_label.cget("text") == text:
+            return
+        self._tooltip_label.configure(text=text)
+        t.update_idletasks()
+        v, top, h, bottom = work_area(self.root)
+        x0, y0 = self.root.winfo_rootx(), self.root.winfo_rooty()
+        width, height = t.winfo_width(), t.winfo_height()
+        round_popup(window_handle(t), width, height, round(5*self.scale))
+        x = max(v, min(h - width, x0 + self.width - width))
+        margin = round(5 * self.scale)
+        y = y0 - height - margin
+        if y < top:
+            y = min(bottom - height, y0 + self.height + margin)
+        move_window(t, x, max(top, y))
+
+    def hide_tip(self):
+        if self._tooltip_timer is not None:
+            self.root.after_cancel(self._tooltip_timer)
+            self._tooltip_timer = None
+        if self.tips:
+            self.tips.destroy()
+            self.tips = None
+
+    def redraw(self):
+        state, source = self.player.status()
+        own = source is not None and source == self.selected
+        name = self.names.get(self.selected, "No responses")
+        if not self.compact and (self._label is None or self._label[0] != name):
+            base, separator, suffix = name.partition(" · ")
+            short = f"{base}·{suffix}" if separator else name
+            max_width = round(50 * self.scale)
+            if self.surface.text_width(short) > max_width:
+                end = f"…{suffix}" if separator else "…"
+                while base and self.surface.text_width(base + end) > max_width:
+                    base = base[:-1]
+                short = base + end
+            self._label = name, short
+        button = state if own else "idle"
+        if button == "idle" and self.selected:
+            request = self._audio_requests.get(self.selected)
+            if self._read_error == self.selected or self.player.prefetch_state(request) == "error":
+                button = "error"
+        active = state in ("playing", "paused", "loading")
+        can_play = self.has_response() or (own and active)
+        view = ViewState("" if self.compact else self._label[1], button, can_play,
+                         active or self._pending_autoplay is not None, self.hover,
+                         self.press[-1] if self.press and not self.dragging else None)
+        self.surface.show(view)
+
+    def drain_listened(self):
+        updated = False
+        while not self.player.listened.empty():
+            name, timestamp = self.player.listened.get_nowait()
+            if timestamp > self.listened.get(name, 0):
+                self.listened[name] = timestamp
+                updated = True
+        if updated:
+            self.save()
+        return updated
+
+    def read_command(self):
+        command_file = reader_hook.COMMAND_FILE.with_suffix(".received")
+        try:
+            if not command_file.exists():
+                reader_hook.COMMAND_FILE.replace(command_file)
+        except OSError:
+            return
+        try:
+            command = command_file.read_bytes().strip()
+        except OSError:
+            return
+        try:
+            command_file.unlink(missing_ok=True)
+        except OSError:
+            return
+        if command == b"stop":
+            self.stop_playback()
+
+    def get_windows_and_files(self):
+        if self.terminal_watcher is None:
+            terminals = list_sources()
+        else:
+            tabs = self.terminal_watcher.snapshot()
+            terminals = list_sources(tabs) if tabs is not None else None
+        if self._web_sources:
+            if terminals is None:
+                terminals = {n:k for n,k in self.sources.items() if n not in self._web_sources}
+            return {**terminals, **self._web_sources}
+        return terminals
+
+    def refresh_sources(self):
+        new_sources = self.get_windows_and_files()
+        if new_sources is None:
+            if self._awaiting_tabs or not self.sources:
+                self._awaiting_tabs = True
+                return False
+            self.preferences["selected"] = self.selected
+            self._awaiting_tabs = True
+            self.sources, self.names, self.selected = {}, {}, None
+            self._audio_requests.clear()
+            self.reset_autoplay()
+            self.player.stop()
+            return True
+        first_snapshot = self._awaiting_tabs
+        self._awaiting_tabs = False
+        if self._pending_migration and (new_sources.keys() - self._web_sources.keys()):
+            self.prefetch_sources.update(n for n in new_sources if n not in self._web_sources)
+            self._pending_migration = False
+            self.save()
+        if new_sources == self.sources:
+            return False
+        old, source = self.selected, self.sources.get(self.selected)
+        for key in self.sources.keys() - new_sources.keys():
+            self._claude_player.forget_position(key)
+        for key in tuple(self._audio_requests):
+            old_source = self.sources.get(key)
+            new_item = new_sources.get(key)
+            if new_item is None or old_source is None or (new_item.file, new_item.file_id) != (old_source.file, old_source.file_id):
+                self._audio_requests.pop(key)
+        self.sources, self.names = new_sources, source_names(new_sources)
+        self.select_default()
+        if first_snapshot:
+            self.reset_autoplay()
+        associations = Counter(k.previous_key for k in new_sources.values())
+        migrated = False
+        for key, current_item in new_sources.items():
+            previous = current_item.previous_key
+            if previous in self.prefetch_sources and associations[previous] == 1:
+                self.prefetch_sources.remove(previous)
+                self.prefetch_sources.add(key)
+                migrated = True
+        if migrated:
+            self.save()
+        if self.sources.get(self.selected) != source:
+            self._read_error = None
+        if self.selected != old and self.selected in self._web_sources:
+            new_item = self.selected
+            self.selected = None
+            self.switch_source(new_item)
+        elif self.selected != old and self.player.source is not None:
+            self.player.stop()
+        return True
+
+    def update_automation(self):
+        selected, source = self.selected, self.sources.get(self.selected)
+        previous_selection, previous_source = self._last_seen
+        version = (selected, source.modified_at) if source is not None else None
+        self._last_seen = selected, source
+        if selected != previous_selection or (source[1:3] if source else None) != (previous_source[1:3] if previous_source else None):
+            self._pending_autoplay = None
+            if (self.autoplay and source is not None and previous_selection in (None, selected)
+                    and (previous_source is None or source.modified_at > previous_source.modified_at)
+                    and version != self._played_version and self.unread(selected)):
+                self._pending_autoplay = source
+        elif self._pending_autoplay is not None:
+            self._pending_autoplay = source
+        request = self._audio_requests.get(selected)
+        same_response = request is not None and (request.source, request.modified_at) == version
+        desired = {n: k for n, k in self.sources.items() if k.modified_at > 0 and n in self.prefetch_sources}
+        if source is not None and self.autoplay and (self._pending_autoplay is not None or same_response):
+            desired[selected] = source
+        requests = {}
+        for key in sorted(desired, key=lambda n: n != selected):
+            current_item = desired[key]
+            previous = self._audio_requests.get(key)
+            if previous is None or previous.modified_at != current_item.modified_at:
+                previous = self.read_audio_request(key, current_item)
+            if previous is not None:
+                requests[key] = previous
+        self._audio_requests = requests
+        self._claude_player.prefetch({n:b for n,b in requests.items() if n not in self._web_sources},
+                                    self.prefetch_sources - self._web_sources.keys())
+        for n, engine in self._web_players.items():
+            engine.prefetch({n:requests[n]} if n in requests else {})
+
+        request = requests.get(selected)
+        if source is None or self._pending_autoplay != source or request is None or request.modified_at != source.modified_at:
+            return
+        prepared = self.player.prefetch_state(request)
+        if prepared == "error":
+            self._pending_autoplay = None
+        elif prepared in ("playable", "ready") and self.player.state in ("idle", "error"):
+            self.play_request(request)
+
+    def receive_selection(self):
+        if not WEB_QUEUE.is_dir():
+            return
+        file = next(iter(sorted(WEB_QUEUE.glob("*.json"))), None)
+        if file is None:
+            return
+        try:
+            if file.stat().st_size > 1500000:
+                raise ValueError()
+            data = json.loads(file.read_text(encoding="utf-8"))
+            text = data["text"]
+            title = " ".join(data.get("title", data.get("titel")).split())
+            if not isinstance(text, str) or not text.strip() or len(text) > 200000:
+                raise ValueError()
+            cloud = data.get("sofie") is True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            file.unlink(missing_ok=True)
+            return
+        except OSError:
+            return
+        file.unlink(missing_ok=True)
+        key = ("web-sofie:" if cloud else "web-local:") + file.stem
+        timestamp = time.time()
+        name = (title[:29].rstrip() + "…") if len(title) > 30 else title or "Web page"
+        self._web_sources[key] = Source(name, file, timestamp)
+        self._web_requests[key] = AudioRequest(key, timestamp, text)
+        self.refresh_sources()
+        # The default selection may already point to the first source.
+        if self.selected == key and self.player is not self._web_players.get(key):
+            self.selected = None
+        self.switch_source(key)
+        self.play_request(self._web_requests[key])
+
+    def update(self):
+        self._refresh_timer = None
+        try:
+            if self._hotkey_focus.is_set() or (ACTIVATE and kernel.WaitForSingleObject(ACTIVATE, 0) == 0):
+                self.keep_on_screen()
+                self._hotkey_focus.clear()
+                if self.menu is not None:
+                    self.close_menu(self.menu)
+                self.open_playback_menu()
+            self.receive_selection()
+            self.read_command()
+            self.drain_listened()
+            sources_changed = self.refresh_sources()
+            self.update_automation()
+            if self._refresh_menu is not None:
+                self._refresh_menu(sources_changed)
+            self.update_tip()
+            if self.press is None and self.rescale():
+                self.keep_on_screen()
+            self.redraw()
+        finally:
+            if not self._closing:
+                self._refresh_timer = self.root.after(220, self.update)
+
+    def log_ui_error(self, kind, error, traceback):
+        reader_hook.log(f"Widget error: {error!r}")
+
+    def keep_on_top(self):
+        self.root.attributes("-topmost", True)
+        self._topmost_timer = self.root.after(2000, self.keep_on_top)
+
+    def show_menu(self, e):
+        if self.menu is not None:
+            self.close_menu(self.menu)
+        if self.button_at(e.x, e.y) == "play":
+            self.open_playback_menu()
+        else:
+            self.open_menu(e.x_root, e.y_root, True)
+
+    def place_popup(self, menu):
+        menu.update_idletasks()
+        width, height = menu.winfo_reqwidth(), menu.winfo_reqheight()
+        v, top, right, bottom = work_area(self.root)
+        gap = max(1, round(6*self.scale))
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - width)//2
+        y = self.root.winfo_rooty() - height - gap
+        if y < top:
+            y = self.root.winfo_rooty() + self.root.winfo_height() + gap
+        x = max(v, min(right - width, x))
+        y = max(top, min(bottom - height, y))
+        # Set the geometry before Windows shows the popup.
+        menu.geometry(f"{width}x{height}+{x}+{y}")
+        menu.update_idletasks()
+        round_popup(window_handle(menu), width, height, round(9*self.scale))
+
+    def show_help(self, e=None):
+        if self.menu is not None:
+            self.close_menu(self.menu)
+        self.set_hover(None)
+        bg = "#101010"
+        menu = tk.Toplevel(self.root, bg="#393939")
+        menu.withdraw()
+        menu.overrideredirect(True)
+        menu.attributes("-topmost", True)
+        self.menu = menu
+        pad = round(8 * self.scale)
+        frame = tk.Frame(menu, bg=bg, padx=pad, pady=pad)
+        frame.pack(padx=1, pady=1)
+        tk.Label(frame, text="Keyboard shortcuts", font=self.text_font, bg=bg, fg="white").grid(
+            row=0, column=0, sticky="w")
+        close = lambda: self.close_menu(menu)
+        tk.Button(frame, text="×", command=close, cursor="hand2", font=self.text_font,
+                  bd=0, bg=bg, fg="white", activebackground="#333333", activeforeground="white"
+                  ).grid(row=0, column=1, sticky="e")
+        for i, (name, key_name) in enumerate((
+                ("Open player", "Ctrl+Alt+U"),
+                ("Play / pause", "Space"),
+                ("Skip 10 s", "←   →"),
+                ("Go to start", "Home"),
+                ("Speed", "−   +"),
+                ("Select source", "↓   ↑   Enter"),
+                ("Remove selection", "Del in list"),
+                ("All controls", "Shift+F10"),
+                ("Stop", "Ctrl+Alt+Q"),
+                ("Close menu", "Esc")), 1):
+            tk.Label(frame, text=name, bg=bg, fg="#c8c8c8", font=self.text_font).grid(
+                row=i, column=0, sticky="w", padx=(0, pad*2), pady=1)
+            tk.Label(frame, text=key_name, bg=bg, fg="white", font=self.text_font).grid(
+                row=i, column=1, sticky="e")
+        menu.bind("<Escape>", lambda e: close())
+        def leave():
+            if self.menu is menu:
+                focus = menu.focus_displayof()
+                if not focus or focus.winfo_toplevel() != menu:
+                    close()
+        menu.bind("<FocusOut>", lambda e: menu.after_idle(leave))
+        self.place_popup(menu)
+        menu.deiconify()
+        menu.focus_force()
+        return "break"
+
+    def create_timeline(self, frame, bg, pad):
+        row = tk.Frame(frame, bg=bg)
+        current = tk.Label(row, text="0:00", font=self.text_font, bg=bg, fg="white")
+        end = tk.Label(row, text="–:––", font=self.text_font, bg=bg, fg="#bbbbbb")
+        current.pack(side="left")
+        end.pack(side="right")
+        track = tk.Canvas(row, width=1, height=4*pad, bg=bg, bd=0, highlightthickness=0)
+        track.pack(side="left", fill="both", expand=True, padx=pad)
+        drag = None
+
+        def draw(e=None):
+            timestamp, duration = self.player.playback_time()
+            if drag is not None and drag[:2] == (self.player, self.player._gen):
+                timestamp = drag[2]
+            current.configure(text=format_time(timestamp))
+            end.configure(text=format_time(duration) if duration else "–:––")
+            track.configure(cursor="hand2" if duration else "arrow")
+            track.delete("all")
+            x, y = track.winfo_width() - pad, track.winfo_height() // 2
+            if x <= pad:
+                return
+            width = max(2, pad // 2)
+            track.create_line(pad, y, x, y, width=width, fill="#505050", capstyle="round")
+            if duration:
+                middle = pad + round((x - pad) * timestamp / duration)
+                track.create_line(pad, y, middle, y, width=width, fill="white", capstyle="round")
+                track.create_oval(middle-pad, y-pad, middle+pad, y+pad, fill="white", outline="")
+
+        def seek(e, begin=False, release=False):
+            nonlocal drag
+            _, duration = self.player.playback_time()
+            version = (self.player, self.player._gen)
+            if not duration or (not begin and (drag is None or drag[:2] != version)):
+                drag = None
+                return
+            fraction = (e.x - pad) / max(1, track.winfo_width() - 2*pad)
+            timestamp = round(duration * min(1, max(0, fraction)))
+            if release:
+                drag = None
+                self.player.seek_to(timestamp)
+            else:
+                drag = (*version, timestamp)
+            draw()
+
+        track.bind("<Configure>", draw)
+        track.bind("<ButtonPress-1>", lambda e: seek(e, begin=True))
+        track.bind("<B1-Motion>", seek)
+        track.bind("<ButtonRelease-1>", lambda e: seek(e, release=True))
+        return row, draw
+
+    def open_playback_menu(self):
+        self.set_hover(None)
+        menu = tk.Toplevel(self.root, bg="#363636")
+        menu.withdraw()
+        menu.overrideredirect(True)
+        menu.attributes("-topmost", True)
+        self.menu = menu
+        bg, panel, fg = "#111111", "#222222", "#f4f4f4"
+        pad = max(2, round(4*self.scale))
+        frame = tk.Frame(menu, bg=bg, padx=pad, pady=pad)
+        frame.pack(fill="both", expand=True, padx=1, pady=1)
+
+        def button(row, text, command, column):
+            b = tk.Button(row, text=text, command=command, bg=panel, fg=fg,
+                          activebackground="#393939", activeforeground="white", bd=0,
+                          disabledforeground="#777777", highlightthickness=0, cursor="hand2",
+                          padx=pad, pady=pad//2, font=self.text_font)
+            b.grid(row=0, column=column, sticky="ew", padx=1)
+            return b
+
+        jump = tk.Frame(frame, bg=bg)
+        jump.pack(fill="x")
+        back = button(jump, "−10 s", lambda: self.player.jump_by(-10), 0)
+        forward = button(jump, "+10 s", lambda: self.player.jump_by(10), 1)
+        for i in range(2):
+            jump.columnconfigure(i, weight=1, uniform="jump")
+
+        row = tk.Frame(frame, bg=bg)
+        row.pack(fill="x", pady=(pad, 0))
+        tk.Label(row, text="Speed", bg=bg, fg="#c7c7c7", font=self.text_font).grid(
+            row=0, column=0, sticky="w", padx=(2, pad))
+        def change_speed(step):
+            i = SPEEDS.index(self.player.speed) + step
+            if 0 <= i < len(SPEEDS):
+                self.choose_speed(SPEEDS[i])
+                update()
+        minus = button(row, "−", lambda: change_speed(-1), 1)
+        value = tk.Label(row, width=5, bg=bg, fg=fg, font=self.text_font)
+        value.grid(row=0, column=2)
+        plus = button(row, "+", lambda: change_speed(1), 3)
+        timeline_row, draw_time = self.create_timeline(frame, bg, pad)
+        visible = False
+
+        def update(*args, **kwargs):
+            nonlocal visible
+            active = self.player.state in ("paused", "playing", "loading")
+            if active != visible:
+                visible = active
+                if active:
+                    timeline_row.pack(fill="x", before=jump, pady=(0, pad))
+                else:
+                    timeline_row.pack_forget()
+                if menu.winfo_ismapped():
+                    self.place_popup(menu)
+            if active:
+                draw_time()
+            for b, allowed in ((back, active), (forward, active),
+                                (minus, self.player.speed > SPEEDS[0]),
+                                (plus, self.player.speed < SPEEDS[-1])):
+                b.configure(state="normal" if allowed else "disabled")
+            value.configure(text=f"{self.player.speed:g}×")
+
+        self._refresh_menu = update
+        update()
+        def leave():
+            if self.menu is menu:
+                focus = menu.focus_displayof()
+                if focus is None or focus.winfo_toplevel() != menu:
+                    self.close_menu(menu)
+        menu.bind("<FocusOut>", lambda e: menu.after_idle(leave))
+        menu.bind("<Escape>", lambda e: self.close_menu(menu))
+        self.place_popup(menu)
+        menu.deiconify()
+        menu.lift()
+        self.bind_playback_keys(menu)
+        menu.focus_force()
+
+    def open_menu(self, x, y, actions=False, via_hover=False):
+        if not via_hover:
+            self.set_hover(None)
+        if self.menu is not None:
+            self.close_menu(self.menu)
+            return
+        self.refresh_sources()
+        edge, bg, fg, selection = "#393939", "#0d0d0d", "#f1f1f1", "#292929"
+        hover_color, pressed_color = "#1e1e1e", "#353535"
+        menu = tk.Toplevel(self.root, bg=edge)
+        menu.withdraw()
+        menu.title("Select source")
+        menu.overrideredirect(True)
+        menu.attributes("-topmost", True)
+        self.menu = menu
+        frame = tk.Frame(menu, bg=bg, padx=round(5*self.scale), pady=round(3*self.scale))
+        frame.pack(fill="both", expand=True, padx=1, pady=1)
+        table = tk.Frame(frame, bg=bg)
+        table.pack(fill="x")
+        spaces = round(6*self.scale)
+        icon_margin = round(2*self.scale)
+        icons = {shape: tk.PhotoImage(master=menu, data=menu_icon_data(shape, self.scale, color), format="png")
+                  for shape, color in (("window", "#c0c0c0"), ("download", "#c0c0c0"),
+                                      ("off", "#bababa"), ("on", "#ffffff"))}
+        menu_tip = tip_timer = None
+
+        def hide_menu_tip(e=None):
+            nonlocal tip_timer, menu_tip
+            if tip_timer is not None:
+                menu.after_cancel(tip_timer)
+                tip_timer = None
+            if menu_tip is not None:
+                if menu_tip.winfo_exists():
+                    menu_tip.destroy()
+                menu_tip = None
+
+        def show_menu_tip(widget, text):
+            nonlocal tip_timer, menu_tip
+            tip_timer = None
+            if self.menu != menu or not widget.winfo_exists():
+                return
+            menu_tip = tk.Toplevel(menu)
+            menu_tip.overrideredirect(True)
+            menu_tip.attributes("-topmost", True)
+            tk.Label(menu_tip, text=text(), bg="#242424", fg=fg, font=self.text_font,
+                     padx=spaces, pady=icon_margin).pack()
+            menu_tip.update_idletasks()
+            v, top, h, bottom = work_area(menu)
+            width, height = menu_tip.winfo_reqwidth(), menu_tip.winfo_reqheight()
+            round_popup(window_handle(menu_tip), width, height, round(5*self.scale))
+            xx = menu.winfo_rootx() + menu.winfo_width() + icon_margin
+            if xx+width > h:
+                xx = menu.winfo_rootx()-width-icon_margin
+            yy = widget.winfo_rooty() + (widget.winfo_height()-height)//2
+            move_window(menu_tip, max(v, min(h-width, xx)), max(top, min(bottom-height, yy)))
+
+        def attach_menu_tip(widget, text, focus_tip=False):
+            def schedule(e):
+                nonlocal tip_timer
+                hide_menu_tip()
+                tip_timer = menu.after(450, lambda: show_menu_tip(widget, text))
+
+            widget.bind("<Enter>", schedule, add="+")
+            for event in ("<Leave>", "<ButtonPress-1>"):
+                widget.bind(event, hide_menu_tip, add="+")
+            if focus_tip:
+                widget.bind("<FocusIn>", schedule, add="+")
+                widget.bind("<FocusOut>", hide_menu_tip, add="+")
+
+        for column, (shape, heading) in enumerate((("window", "Window"), ("download", "Prefetch"))):
+            header_icon = tk.Label(table, text=heading, image=icons[shape], compound="none", bg=bg,
+                            bd=0, padx=spaces if column == 0 else 0, pady=icon_margin)
+            header_icon.grid(row=0, column=column, sticky="w" if column == 0 else "ew")
+            attach_menu_tip(header_icon, lambda r=heading: "Prefetch audio" if r == "Prefetch" else r)
+        tk.Frame(table, bg="#272727", height=1).grid(row=1, column=0, columnspan=2, sticky="ew",
+                                                     padx=icon_margin, pady=(0, icon_margin))
+        surface = tk.Canvas(table, bg=bg, bd=0, highlightthickness=0, takefocus=False)
+        surface.grid(row=2, column=0, columnspan=2, sticky="w")
+        scrollbar = tk.Scrollbar(table, orient="vertical", command=surface.yview)
+        surface.configure(yscrollcommand=scrollbar.set)
+        rows = tk.Frame(surface, bg=bg)
+        surface.create_window(0, 0, window=rows, anchor="nw")
+        source_buttons, controls = {}, {}
+        listed = ()
+        displayed_selection = None
+        hovered_row = None
+        adjusted = in_dialog = False
+        row_click = False
+        pending_update = None
+        release_time = focus_timer = pointer_timer = None
+
+        def cleanup_menu(e):
+            if e.widget == menu:
+                for timestamp in (release_time, focus_timer, pointer_timer):
+                    if timestamp is not None:
+                        menu.after_cancel(timestamp)
+                hide_menu_tip()
+
+        menu.bind("<Destroy>", cleanup_menu)
+
+        def paint_row(key):
+            marked = key == self.selected
+            hover = key == hovered_row
+            color = pressed_color if marked and hover else selection if marked else hover_color if hover else bg
+            for button in (source_buttons[key], controls[key]):
+                button.configure(bg=color, highlightbackground=color)
+
+        def row_hover(key):
+            nonlocal hovered_row
+            previous_item, hovered_row = hovered_row, key
+            for row in (previous_item, hovered_row):
+                if row in source_buttons:
+                    paint_row(row)
+
+        def choose(key):
+            updated = self.refresh_sources()
+            if key not in self.sources:
+                refresh_list(True)
+                return
+            self.switch_source(key)
+            if actions:
+                self.close_menu(menu)
+            else:
+                refresh_list(updated, follow_selection=True)
+
+        def close_web(key):
+            self.close_menu(menu)
+            self.remove_web_source(key)
+            return "break"
+
+        def toggle_prefetch(key):
+            nonlocal adjusted, in_dialog
+            hide_menu_tip()
+            if key not in self.sources:
+                refresh_list(True)
+                return
+            adjusted = in_dialog = True
+            controls[key].focus_force()
+            try:
+                self.toggle_source_prefetch(key)
+            finally:
+                if self.menu == menu and key in controls:
+                    controls[key].focus_force()
+                in_dialog = False
+
+        def press_row(e):
+            nonlocal row_click, release_time
+            if release_time is not None:
+                menu.after_cancel(release_time)
+                release_time = None
+            row_click = True
+
+        def finish_row_click():
+            nonlocal row_click, release_time, pending_update
+            release_time = None
+            row_click = False
+            refresh, pending_update = pending_update, None
+            if refresh is not None:
+                refresh_list(*refresh)
+
+        def release_row(e):
+            nonlocal release_time
+            if release_time is None:
+                # Let Tk run the button command before rebuilding its row.
+                release_time = menu.after_idle(finish_row_click)
+
+        def row_button(text, command, alignment):
+            button = tk.Button(rows, text=text, command=command, anchor=alignment, bd=0,
+                              padx=spaces, pady=round(self.scale), bg=bg, fg=fg,
+                              activebackground=pressed_color, activeforeground=fg, cursor="hand2",
+                              font=self.text_font, takefocus=True, highlightthickness=1,
+                              highlightbackground=bg, highlightcolor="#8c8c8c")
+            def activate(e):
+                button.invoke()
+                return "break"
+
+            def move_row_focus(e):
+                slot = button.grid_info()
+                row = slot["row"] + (1 if e.keysym == "Down" else -1)
+                neighbors = rows.grid_slaves(row=row, column=slot["column"]) if row >= 0 else ()
+                if neighbors:
+                    neighbors[0].focus_set()
+                return "break"
+
+            button.bind("<Return>", activate)
+            button.bind("<Up>", move_row_focus)
+            button.bind("<Down>", move_row_focus)
+            button.bind("<ButtonPress-1>", press_row)
+            button.bind("<ButtonRelease-1>", release_row)
+            button.bind("<FocusIn>", lambda e: reveal_row(button))
+            return button
+
+        def reveal_row(button):
+            surface.update_idletasks()
+            height = rows.winfo_height()
+            if button.winfo_exists() and height > surface.winfo_height():
+                upper_edge, lower_edge = surface.yview()
+                top = button.winfo_y()
+                bottom = top + button.winfo_height()
+                if top < upper_edge*height:
+                    surface.yview_moveto(top/height)
+                elif bottom > lower_edge*height:
+                    surface.yview_moveto((bottom-surface.winfo_height())/height)
+
+        def scroll(e):
+            if e.delta:
+                surface.yview_scroll(-1 if e.delta > 0 else 1, "units")
+            return "break"
+
+        menu.bind("<MouseWheel>", scroll)
+
+        def menu_button(row, label, command, tips, column, row_index=0, selected=False):
+            def activate():
+                self.close_menu(menu)
+                command()
+            button = tk.Button(row, text=label, command=activate, bd=0, padx=2, pady=1,
+                              bg=selection if selected else bg, fg=fg, activebackground=pressed_color,
+                              activeforeground=fg, highlightthickness=1, highlightbackground=bg,
+                              highlightcolor="#8c8c8c", font=self.text_font, cursor="hand2")
+            button.grid(row=row_index, column=column, sticky="ew")
+            row.columnconfigure(column, weight=1)
+            def enter(e):
+                button.invoke()
+                return "break"
+            button.bind("<Return>", enter)
+            attach_menu_tip(button, lambda: tips, focus_tip=True)
+            return button
+
+        if actions:
+            tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=2)
+            transport = tk.Frame(frame, bg=bg)
+            transport.pack(fill="x")
+            play = menu_button(transport, "↺", lambda: self.play_pause(from_start=True),
+                              "Restart latest response", 0)
+            if self.player.state in ("playing", "paused", "loading"):
+                for i, step in enumerate((-10, 10), 1):
+                    menu_button(transport, f"{step:+} s", lambda s=step: self.player.jump_by(s),
+                              "Back 10 seconds" if step < 0 else "Forward 10 seconds", i)
+            menu_button(transport, "Auto ✓" if self.autoplay else "Auto ○", self.toggle_autoplay,
+                      "Disable autoplay" if self.autoplay else "Enable autoplay", 3)
+            speed_row = tk.Frame(frame, bg=bg)
+            speed_row.pack(fill="x")
+            for i, speed in enumerate(SPEEDS):
+                label = f"{speed:g}×"
+                menu_button(speed_row, label, lambda f=speed: self.choose_speed(f),
+                          f"Playback speed {label}", i%3, i//3, speed == self.player.speed)
+            tools = tk.Frame(frame, bg=bg)
+            tools.pack(fill="x")
+            if self.selected in self._web_sources:
+                current_web = self.selected
+                menu_button(tools, "Remove selection", lambda: self.remove_web_source(current_web),
+                          "Remove this selection and its audio", 0, 1).grid_configure(columnspan=5)
+            for i, (label, command, tips) in enumerate((
+                    ("Name", self.toggle_size, "Show source name" if self.compact else "Hide source name"),
+                    ("Folder", self.open_folder, "Open text folder"),
+                    ("Corner", self.move_to_corner, "Move widget to corner"),
+                    ("?", self.show_help, "Keyboard shortcuts · F1"),
+                    ("×", self.shutdown, "Quit widget"))):
+                menu_button(tools, label, command, tips, i)
+            prefetch = tk.Label(frame, bg=bg, fg="#c0c0c0", anchor="w", font=self.text_font)
+            prefetch.pack(fill="x")
+            attach_menu_tip(prefetch, self.audio_status_text)
+
+        def refresh_list(changed, follow_selection=False):
+            nonlocal listed, displayed_selection, pending_update
+            if row_click:
+                changed_now, follow_now = pending_update or (False, False)
+                pending_update = (changed or changed_now, follow_selection or follow_now)
+                return
+            new_sources = tuple((n, self.names[n]) for n in self.sorted_sources())
+            rebuild = new_sources != listed or not rows.winfo_children()
+            listed = new_sources
+            follow_selection = follow_selection or self.selected != displayed_selection
+            displayed_selection = self.selected
+            if rebuild:
+                hide_menu_tip()
+                row_had_focus = menu.focus_displayof() in rows.winfo_children()
+                if row_had_focus:
+                    menu.focus_set()
+                for children in rows.winfo_children():
+                    children.destroy()
+                source_buttons.clear()
+                controls.clear()
+                left = icons["window"].width() if listed else self.text_font.measure("No responses yet")
+                symbol = max(1, self.text_font.measure("0"))
+                for i, (key, name) in enumerate(listed):
+                    if self.text_font.measure(name) > 24*symbol:
+                        base, separator, numbers = name.rpartition(" · ")
+                        end = "…"
+                        if separator and numbers.isdecimal():
+                            name, end = base, f"… · {numbers}"
+                        while name and self.text_font.measure(name + end) > 24*symbol:
+                            name = name[:-1]
+                        name += end
+                    left = max(left, self.text_font.measure(name))
+                    source_buttons[key] = row_button(name, lambda n=key: choose(n), "w")
+                    if key in self._web_sources:
+                        source_buttons[key].bind("<Delete>", lambda e, n=key: close_web(n))
+                        attach_menu_tip(source_buttons[key], lambda n=key: f"{self.names[n]} · Del removes the selection")
+                    controls[key] = row_button("Off", lambda n=key: toggle_prefetch(n), "center")
+                    controls[key].configure(image=icons["off"], compound="none", padx=icon_margin)
+                    attach_menu_tip(controls[key],
+                                  lambda n=key: ("Prefetch on · Click to disable" if n in self.prefetch_sources
+                                                    else "Prefetch off · Click to enable"),
+                                  focus_tip=True)
+                    source_buttons[key].grid(row=i, column=0, sticky="nsew")
+                    controls[key].grid(row=i, column=1, padx=icon_margin, sticky="nsew")
+                    for button in (source_buttons[key], controls[key]):
+                        button.bind("<Enter>", lambda e, n=key: row_hover(n), add="+")
+                        button.bind("<Leave>", lambda e: row_hover(None), add="+")
+                if not listed:
+                    tk.Label(rows, text="No responses yet", bg=bg, fg=fg, anchor="w", font=self.text_font,
+                             padx=spaces).grid(row=0, column=0, columnspan=2, sticky="ew")
+                right = icons["download"].width() + 4*icon_margin+4
+                widths = (left+2*spaces+4, right)
+                for column, width in enumerate(widths):
+                    table.columnconfigure(column, minsize=width)
+                    rows.columnconfigure(column, minsize=width)
+                rows.update_idletasks()
+                row_height = max(k.winfo_reqheight() for k in rows.winfo_children())
+                height = rows.winfo_reqheight()
+                visible_height = min(height, 8*row_height)
+                surface.configure(width=sum(widths), height=visible_height,
+                              scrollregion=(0, 0, sum(widths), height), yscrollincrement=row_height)
+                if visible_height < height:
+                    scrollbar.grid(row=2, column=2, sticky="ns")
+                else:
+                    scrollbar.grid_remove()
+                if row_had_focus:
+                    source_buttons.get(self.selected, menu).focus_set()
+            if rebuild or changed or follow_selection:
+                for key in source_buttons:
+                    enabled = key in self.prefetch_sources
+                    controls[key].configure(text="On" if enabled else "Off", image=icons["on" if enabled else "off"])
+                    paint_row(key)
+            place_menu = rebuild
+            if actions:
+                playback_state = "normal" if self.has_response() else "disabled"
+                if play.cget("state") != playback_state:
+                    play.configure(state=playback_state)
+                text = self.audio_status_text().replace("Prefetch · ", "↓ ").replace("Prefetch off", "↓ Off")
+                if prefetch.cget("text") != text:
+                    prefetch.configure(text=text)
+                    place_menu = True
+            if place_menu:
+                self.place_popup(menu)
+            if (rebuild or follow_selection) and self.selected in source_buttons:
+                reveal_row(source_buttons[self.selected])
+
+        def close_on_blur():
+            nonlocal focus_timer
+            focus_timer = None
+            if not (in_dialog or row_click) and (not via_hover or adjusted):
+                focus = menu.focus_displayof()
+                if focus is None or focus.winfo_toplevel() != menu:
+                    self.close_menu(menu)
+
+        def focus_leaves(e):
+            nonlocal focus_timer
+            if self.menu == menu and focus_timer is None:
+                focus_timer = menu.after_idle(close_on_blur)
+
+        menu.bind("<FocusOut>", focus_leaves)
+        menu.bind("<Escape>", lambda e: self.close_menu(menu))
+        self._refresh_menu = refresh_list
+        refresh_list(True)
+        menu.deiconify()
+        menu.lift()
+        if via_hover:
+            latest = time.monotonic()
+
+            def follow_pointer():
+                nonlocal latest, pointer_timer
+                pointer_timer = None
+                if adjusted:
+                    return
+                px, py = self.root.winfo_pointerxy()
+                rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+                mx, my = menu.winfo_rootx(), menu.winfo_rooty()
+                over_widget = self.button_at(px-rx, py-ry) == "source"
+                over_menu = mx <= px < mx+menu.winfo_width() and my <= py < my+menu.winfo_height()
+                current = time.monotonic()
+                if row_click or over_widget or over_menu:
+                    latest = current
+                elif current-latest >= .28:
+                    self.close_menu(menu)
+                    return
+                pointer_timer = menu.after(50, follow_pointer)
+
+            pointer_timer = menu.after(50, follow_pointer)
+        else:
+            source_buttons.get(self.selected, menu).focus_force()
+
+    def close_menu(self, menu):
+        if menu == self.menu:
+            self.menu = None
+            self._refresh_menu = None
+            menu.destroy()
+
+    def open_folder(self):
+        reader_hook.TEXT_DIR.mkdir(parents=True, exist_ok=True)
+        os.startfile(reader_hook.TEXT_DIR)
+
+    def shutdown(self):
+        self._closing = True
+        if self._hotkey_thread:
+            user32.PostThreadMessageW(self._hotkey_thread, 0x0012, 0, 0)
+        for timestamp in (self._refresh_timer, self._topmost_timer):
+            if timestamp is not None:
+                self.root.after_cancel(timestamp)
+        self.hide_tip()
+        if self.menu is not None:
+            self.close_menu(self.menu)
+        if self.terminal_watcher is not None:
+            self.terminal_watcher.close()
+        for engine in self._web_players.values():
+            engine.shutdown()
+        self._claude_player.shutdown()
+        self.drain_listened()
+        self.surface.close()
+        self.root.destroy()
+
+    def move_widget(self, x, y):
+        move_window(self.root, x, y)
+
+    def move_to_corner(self):
+        _, _, h, b = work_area(self.root)
+        self.move_widget(h - self.width - round(18 * self.scale), b - self.height - round(42 * self.scale))
+        self.save()
+
+    def keep_on_screen(self):
+        v, t, h, b = work_area(self.root)
+        x, y = self.root.winfo_rootx(), self.root.winfo_rooty()
+        new_x, new_y = max(v, min(h - self.width, x)), max(t, min(b - self.height, y))
+        if (x, y) != (new_x, new_y):
+            self.move_widget(new_x, new_y)
+
+    def place_widget(self):
+        pos = self.preferences.get("pos")
+        if isinstance(pos, list) and len(pos) == 2 and all(type(v) is int and abs(v) < 100_000 for v in pos):
+            x, y = pos
+            if "compact" not in self.preferences and self.compact:
+                x += round((NORMAL.width-MINI.width)*self.scale)
+            self.move_widget(x, y)
+        else:
+            self.move_to_corner()
+        self.keep_on_screen()
+
+    def on_playback_wheel(self, e):
+        if e.delta and self.button_at(e.x, e.y) == "play":
+            self.player.jump_by(10 if e.delta > 0 else -10)
+            return "break"
+
+    def choose_speed(self, speed):
+        self.player.set_speed(speed)
+        self.save()
+
+    def on_motion(self, e):
+        if self.press is None:
+            if self.hand_cursor:
+                user32.SetCursor(self.hand_cursor)
+            self.set_hover(self.button_at(e.x, e.y))
+
+    def on_press(self, e):
+        self.hide_tip()
+        self.press = (e.x_root, e.y_root, self.root.winfo_rootx(), self.root.winfo_rooty(), self.button_at(e.x, e.y))
+        self.redraw()
+
+    def on_drag(self, e):
+        if self.press is None:
+            return
+        x0, y0, wx, wy, _ = self.press
+        if self.dragging or abs(e.x_root - x0) + abs(e.y_root - y0) > round(4*self.scale):
+            if not self.dragging:
+                self.dragging = True
+                if self.menu is not None:
+                    self.close_menu(self.menu)
+                self.backdrop.configure(cursor="fleur")
+                self.root.configure(cursor="fleur")
+                self.redraw()
+            self.move_widget(wx + e.x_root - x0, wy + e.y_root - y0)
+
+    def on_release(self, e):
+        if self.press is None:
+            return
+        x0, y0, _, _, name = self.press
+        self.press = None
+        dragged, self.dragging = self.dragging, False
+        if dragged or abs(e.x_root - x0) + abs(e.y_root - y0) > round(4*self.scale):
+            self.backdrop.configure(cursor="hand2")
+            self.root.configure(cursor="hand2")
+            self.rescale()
+            self.keep_on_screen()
+            self.save()
+        elif name == self.button_at(e.x, e.y):
+            if name == "source":
+                sources_changed = self.refresh_sources()
+                self.switch_source()
+                if self.menu is None:
+                    self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty() + self.height)
+                elif self._refresh_menu is not None:
+                    self._refresh_menu(sources_changed, follow_selection=True)
+            elif name == "play":
+                self.play_pause()
+            elif name == "stop":
+                self.stop_playback()
+            if self.hover and self.hover != "source" and self.menu is None:
+                self._tooltip_timer = self.root.after(450, lambda: self.show_tip(self.hover))
+        self.redraw()
+
+    def play_pause(self, from_start=False):
+        selected = self.selected
+        self.refresh_sources()
+        if selected is not None and selected != self.selected:
+            return
+        state, playing_source = self.player.status()
+        if not from_start and playing_source == self.selected and state in ("loading", "playing", "paused"):
+            self.player.toggle_pause()
+            return
+        source = self.sources.get(self.selected)
+        if source is None or source.modified_at == 0:
+            return
+        request = self._audio_requests.get(self.selected)
+        if request is None or request.modified_at != source.modified_at:
+            request = self.read_audio_request(self.selected, source)
+        if request is not None:
+            if from_start:
+                self.player.forget_position(self.selected)
+            self.play_request(request)
+
+    def read_audio_request(self, key, source):
+        if key in self._web_requests:
+            return self._web_requests[key]
+        try:
+            with source.file.open(encoding="utf-8") as stream:
+                text, mtime = stream.read(), os.fstat(stream.fileno()).st_mtime
+        except (OSError, UnicodeError) as error:
+            if key == self.selected and self._read_error != key:
+                reader_hook.log(f"Could not read the response: {error!r}")
+        else:
+            if text.strip():
+                if key == self.selected:
+                    self._read_error = None
+                return AudioRequest(key, mtime, text)
+        if key == self.selected:
+            self._read_error = key
+        return None
+
+    def play_request(self, request):
+        self._pending_autoplay = None
+        self._played_version = request.source, request.modified_at
+        self.hide_tip()
+        self.player.start_playback(request.text, request.source, request.modified_at)
+
+
+ACTIVATE = None
+
+if __name__ == "__main__":
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateEventW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateEventW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.SetEvent.argtypes = (wintypes.HANDLE,)
+    ACTIVATE = kernel.CreateEventW(None, False, False, "Local\\ClaudeReaderActivate")
+    if single_instance():
+        try:
+            reader_paths.import_tab_bindings(terminal.TAB_BINDINGS, reader_hook.write_atomic)
+            watcher = terminal.TerminalWatcher(terminal.TAB_BINDINGS) if terminal.BRIDGE.is_file() else None
+            Controller(watcher).root.mainloop()
+        except Exception as error:
+            reader_hook.log(f"Could not start widget: {error!r}")
+            if not {"--background", "--bakgrund"}.intersection(sys.argv):
+                user32.MessageBoxW(None, "Could not start playback. See reader.log in the hooks folder.",
+                                   "Claude Reader", 0x10)
+            sys.exit(1)
+    elif ACTIVATE and not {"--background", "--bakgrund"}.intersection(sys.argv):
+        kernel.SetEvent(ACTIVATE)

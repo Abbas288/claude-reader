@@ -1,0 +1,55 @@
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+from test_support import gui
+
+class Placement(unittest.TestCase):
+    def test_playback_menu_stays_next_to_widget(self):
+        k=gui["Controller"].__new__(gui["Controller"])
+        k.root=tk.Tk()
+        k.root.withdraw()
+        k.root.overrideredirect(True)
+        k.root.attributes("-alpha",0)
+        self.addCleanup(k.root.destroy)
+        k.scale=1
+        k.text_font="TkDefaultFont"
+        k.player=gui["Player"]()
+        k.set_hover=lambda _:None
+        k.root.deiconify()
+        real=tk.Toplevel
+        def hidden(*args,**kwargs):
+            m=real(*args,**kwargs)
+            m.attributes("-alpha",0)
+            return m
+        with patch.object(tk,"Toplevel",side_effect=hidden),patch.object(tk.Misc,"focus_force"):
+            v,t,h,b=gui['work_area'](k.root)
+            for x,y in [(420,320),(v+3,t+2),(h-92,b-30)]:
+                k.root.geometry(f"90x28+{x}+{y}")
+                k.root.update()
+                k.open_playback_menu()
+                k.root.update()
+                m=k.menu
+                v,t,h,b=gui["work_area"](k.root)
+                self.assertEqual(m.winfo_rootx(),max(v,min(h-m.winfo_width(),x+(90-m.winfo_width())//2)))
+                above=y-6-m.winfo_height()
+                self.assertEqual(m.winfo_rooty(),above if above>=t else y+28+6)
+                width = m.winfo_width()
+                k.player._state = "playing"
+                k.player._duration = 60000
+                k.player._paused = True
+                k._refresh_menu(False)
+                k.root.update()
+                self.assertEqual(m.winfo_width(), width)
+                self.assertLessEqual(m.winfo_rooty()+m.winfo_height(), b)
+                self.assertGreaterEqual(m.winfo_rooty(), t)
+                frame = m.winfo_children()[0]
+                track = next(w for row in frame.winfo_children() for w in row.winfo_children()
+                            if isinstance(w, tk.Canvas))
+                track.event_generate("<ButtonPress-1>", x=5, y=4)
+                track.event_generate("<B1-Motion>", x=track.winfo_width()//2, y=4)
+                self.assertEqual(k.player.playback_time()[0], 0)
+                track.event_generate("<ButtonRelease-1>", x=track.winfo_width()//2, y=4)
+                self.assertAlmostEqual(k.player.playback_time()[0], 30000, delta=1200)
+                self.assertEqual(k.player.state, "paused")
+                k.player.stop()
+                k.close_menu(m)

@@ -1,0 +1,414 @@
+"""Save the latest Claude Code response locally. The player handles speech and audio."""
+import asyncio
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+from pathlib import Path
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+
+import terminal_tabs as terminal
+from reader_paths import DATA_DIR, TEXT_DIR
+
+EDGE_VOICE = "sv-SE-SofieNeural"
+APP_DIR = Path(__file__).resolve().parent
+COMMAND_FILE = APP_DIR / "reader.command"
+LOG_FILE = APP_DIR / "reader.log"
+TMP = Path(tempfile.gettempdir()) / "claude_reader"
+MAX_CHUNK_LENGTH = 850
+_voice_session = ContextVar("voice_session", default=None)
+
+
+def log(message):
+    try:
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 200_000:
+            LOG_FILE.unlink()
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+    except OSError:
+        pass
+
+
+# Read the latest response and window title.
+
+def read_lines(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except (OSError, TypeError):
+        return []
+
+
+def last_response(rows):
+    """Return the text after the last tool call in the final assistant turn."""
+    parts = []
+    for row in reversed(rows):
+        try:
+            entry = json.loads(row)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get("type")
+        if kind not in ("assistant", "user") or entry.get("isSidechain"):
+            continue
+        if kind == "user":
+            break
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        if any(isinstance(b, dict) and b.get("type") == "tool_use" for b in content):
+            break
+        text = "\n".join(b["text"] for b in content if isinstance(b, dict)
+                         and b.get("type") == "text" and isinstance(b.get("text"), str))
+        if text.strip():
+            parts.append(text)
+    return "\n\n".join(reversed(parts))
+
+
+def get_response(payload):
+    text = payload.get("last_assistant_message")
+    if isinstance(text, str) and text.strip():
+        return text
+    path = payload.get("transcript_path")
+    if not isinstance(path, str) or not path:
+        return ""
+    for attempt in range(4):
+        rows = read_lines(path)
+        text = last_response(rows)
+        if text.strip():
+            payload["_transcript_lines"] = rows
+            return text
+        if attempt < 3:
+            time.sleep(0.15)
+    return ""
+
+
+def window_name(payload):
+    rows = payload.pop("_transcript_lines", None)
+    if not isinstance(rows, list):
+        rows = read_lines(payload.get("transcript_path"))
+    for row in reversed(rows):
+        if '"customTitle"' in row:
+            try:
+                entry = json.loads(row)
+            except ValueError:
+                continue
+            title = entry.get("customTitle") if isinstance(entry, dict) else None
+            if isinstance(title, str) and title.strip():
+                return safe_filename(title)
+    cwd = payload.get("cwd")
+    if not isinstance(cwd, str) or not cwd:
+        cwd = os.getcwd()
+    course = re.search(r"\d?dv\d{3}", cwd, re.I)
+    return course.group(0).lower() if course else safe_filename(Path(cwd).name or "claude")
+
+
+def safe_filename(name):
+    name = re.sub(r"[^\w\- ]", "", name).strip()
+    name = name[:40].rstrip() or "claude"
+    if re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]", name, flags=re.I):
+        name = "_" + name
+    return name
+
+
+def source_file(payload):
+    name = window_name(payload)
+    key = session_key(payload)
+    return TEXT_DIR / f"{name + '--' + key if key else name}.txt"
+
+
+def session_key(payload):
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not session.strip():
+        path = payload.get("transcript_path")
+        session = os.path.normcase(os.path.abspath(path)) if isinstance(path, str) and path else ""
+    return hashlib.sha256(session.encode("utf-8")).hexdigest()[:24] if session else ""
+
+
+def save_response(payload, text, tab):
+    TEXT_DIR.mkdir(parents=True, exist_ok=True)
+    file = terminal.tab_file(TEXT_DIR, tab) if tab else source_file(payload)
+    if tab:
+        import msvcrt
+        session = terminal.session_file(tab)
+        session.parent.mkdir(parents=True, exist_ok=True)
+        with session.with_suffix(".lock").open("a+b") as lock:
+            lock.seek(0)
+            for attempt in range(40):
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if attempt == 39:
+                        file = source_file(payload)
+                        write_atomic(file, text + "\n")
+                        return file
+                    time.sleep(.015)
+            # Remove the previous binding first so an interruption cannot leave an ambiguous association.
+            session.unlink(missing_ok=True)
+            write_atomic(file, text + "\n")
+            key = session_key(payload)
+            if key:
+                write_atomic(session, key)
+        return file
+    write_atomic(file, text + "\n")
+    return file
+
+
+# Prepare text for speech.
+
+SPEECH = json.loads(Path(__file__).with_name("speech_sv.json").read_text(encoding="utf-8"))
+
+
+def _inline_code(m):
+    content = m.group(1).strip()
+    if " " in content and re.search(r"[\\/~]|--", content):
+        return SPEECH["inline_command"]
+    if "/" in content or "\\" in content:              # Keep only the file name.
+        content = re.split(r"[\\/]", content.rstrip("/\\"))[-1]
+    return re.sub(r"^([\w-]+)\.(md|png|svg|py|pyw|sql|json|txt|pdf|html|docx|drawio)$", r"\1", content)
+
+
+def _table_row(row):
+    cells = [c.strip() for c in row.strip().strip("|").split("|")]
+    cells = [c for c in cells if c and c not in ("–", "-")]
+    if not cells:
+        return ""
+    return cells[0] + (": " + ", ".join(cells[1:]) if len(cells) > 1 else "")
+
+
+def speech_text(text):
+    """Convert Markdown to natural text for speech."""
+    text = re.sub(r"```.*?```", "\n\n" + SPEECH["code_block"] + "\n\n", text, flags=re.S)
+    text = re.sub(r"<!--.*?-->|</?[A-Za-z][\w:-]*(?:\s+[^<>\n]*)?\s*/?>", " ", text, flags=re.S)
+    rows = text.splitlines()
+    output = []
+    previous_prose = False
+    for i, row in enumerate(rows):
+        s = row.strip()
+        prose = bool(s) and not re.match(r"^(?:[#>|]|[-*+]\s|\d+[.)]\s|[-=*_ ]{3,}$)", s)
+        continuation = prose and previous_prose
+        previous_prose = prose and not row.endswith(("  ", "\\"))
+        upcoming = rows[i + 1].strip() if i + 1 < len(rows) else ""
+        if re.fullmatch(r"\|?[\s:|-]*-{3,}[\s:|-]*", s):
+            continue                                       # Skip table separators.
+        if s.startswith("|"):
+            if re.fullmatch(r"\|?[\s:|-]*-{3,}[\s:|-]*", upcoming):
+                continue                                   # Skip the header row.
+            s = _table_row(s)
+        if re.fullmatch(r"[-=*_ ]{3,}", s):
+            continue
+        s = re.sub(r"^#{1,6}\s*", "", s)
+        s = re.sub(r"^[-*+]\s+", "", s)
+        s = re.sub(r"^>\s?", "", s)
+        if continuation:
+            output[-1] += " " + s
+        else:
+            output.append(s)
+    text = "\n".join(output)
+
+    text = re.sub(r"`([^`\n]+)`", _inline_code, text)
+    text = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"[A-Za-z]:\\\S+", " ", text)
+    text = re.sub(r"(?<=\d)(?:\*|[ \t]+\*[ \t]+)(?=\d)", " " + SPEECH["times"] + " ", text)
+    text = re.sub(r"\*{1,3}([^*\n]+)\*{1,3}", r"\1", text)
+    text = text.replace("**", "").replace("`", "")
+    comparisons = SPEECH["comparisons"]
+    text = re.sub(r"(?<=\d)\s*([<>]=?)\s*(?=\d)", lambda m: f" {comparisons[m[1]]} ", text)
+    text = re.sub(r"(\d)\s*–\s*(\d)", SPEECH["range"], text)
+    text = re.sub(r"\bs\.\s*(\d)", SPEECH["page"], text)
+    for short, expansion in SPEECH["abbreviations"].items():
+        text = text.replace(short, expansion)
+    for symbol, word in SPEECH["symbols"].items():
+        text = text.replace(symbol, word)
+    text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", "", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r" +([.,:;!?])", r"\1", text)
+
+    rows = []
+    for row in text.splitlines():                          # Treat each line as a complete sentence.
+        row = row.strip()
+        if row and row[-1] not in ".!?:;,":
+            row += "."
+        rows.append(row)
+    text = "\n".join(rows)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def split_text(text, max_length=MAX_CHUNK_LENGTH):
+    """Pack sentences across paragraph boundaries while preserving punctuation."""
+    chunks = []
+    current = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", " ".join(text.split())):
+        initial_limit = min(180, max_length)
+        if not chunks and not current and len(sentence) > initial_limit and initial_limit > 0:
+            split_at = sentence.rfind(" ", 0, initial_limit + 1)
+            if split_at < 1:
+                split_at = initial_limit
+            chunks.append(sentence[:split_at])
+            sentence = sentence[split_at:].lstrip()
+        for fragment in textwrap.wrap(sentence, max_length, break_on_hyphens=False):
+            limit = max_length if chunks else min(180, max_length)
+            if current and len(current) + 1 + len(fragment) > limit:
+                chunks.append(current)
+                current = ""
+            current = f"{current} {fragment}" if current else fragment
+    if current:
+        chunks.append(current)
+    # Keep the second clip short so it can finish rendering while the first plays.
+    if len(chunks) >= 2 and len(chunks[1]) > 420:
+        second = chunks[1]
+        spaces = list(re.finditer(r"(?<=[.!?]) ", second[:421]))
+        split_at = spaces[-1].start() if spaces else second.rfind(" ", 0, 421)
+        if split_at < 1:
+            split_at = 420
+        chunks[1:2] = [second[:split_at], second[split_at:].lstrip()]
+    return chunks
+
+
+# Speech synthesis and playback
+
+class PiperSession:
+    """One Piper process receives a JSON object for each audio clip."""
+
+    def __init__(self):
+        self.process = None
+        self.fallback = False
+        self.allow_edge = True
+
+    async def close(self):
+        if self.process is not None:
+            if self.process.returncode is None:
+                self.process.kill()
+            await self.process.wait()
+            self.process = None
+
+    async def write_clip(self, text, mp3):
+        if self.process is None:
+            root = DATA_DIR / "piper-nst" / "piper"
+            self.process = await asyncio.create_subprocess_exec(
+                str(root / "piper.exe"), "--model", "../sv_SE-nst-medium.onnx",
+                "--espeak_data", "espeak-ng-data", "--json-input", "--output_dir", ".",
+                cwd=root, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        wav = mp3.resolve().with_suffix(".wav")
+        try:
+            row = json.dumps({"text": text, "output_file": str(wav)})
+            self.process.stdin.write((row + "\n").encode())
+            await self.process.stdin.drain()
+            if not await self.process.stdout.readline() or not wav.is_file():
+                raise RuntimeError("Piper returned no audio")
+            encoder = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(wav), "-ac", "1",
+                "-ar", "24000", "-b:a", "48k", "-write_xing", "0", "-id3v2_version", "0", str(mp3),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                if await encoder.wait() or not mp3.stat().st_size:
+                    raise RuntimeError("Audio conversion failed")
+            finally:
+                if encoder.returncode is None:
+                    encoder.kill()
+                    await encoder.wait()
+        finally:
+            wav.unlink(missing_ok=True)
+
+
+@asynccontextmanager
+async def voice_session():
+    session = PiperSession()
+    token = _voice_session.set(session)
+    try:
+        yield session
+    finally:
+        _voice_session.reset(token)
+        await session.close()
+
+
+async def edge_speech(text, mp3):
+    import edge_tts
+    await edge_tts.Communicate(text, EDGE_VOICE, max_retries=0).save(str(mp3))
+
+
+async def synthesize(text, mp3):
+    session = _voice_session.get()
+    if session is None:
+        async with voice_session():
+            return await synthesize(text, mp3)
+    if not session.fallback:
+        try:
+            await asyncio.wait_for(session.write_clip(text, mp3), timeout=10 + len(text)/35)
+            return
+        except (OSError, RuntimeError, TimeoutError):
+            if not session.allow_edge:
+                raise RuntimeError('Local speech failed. Cloud fallback is off for this selection.')
+            session.fallback = True
+            await session.close()
+    await edge_speech(text, mp3)
+
+
+def mci(command):
+    from ctypes import create_unicode_buffer, windll
+    buf = create_unicode_buffer(256)
+    error = windll.winmm.mciSendStringW(command, buf, 254, 0)
+    if error:
+        raise RuntimeError(f"MCI error {error}: {command}")
+    return buf.value
+
+
+# Hook entry point
+
+def write_atomic(file, text):
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", delete=False,
+                                        dir=file.parent, prefix=f".{file.stem}.", suffix=".tmp")
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(text)
+        for attempt in range(3):
+            try:
+                os.replace(tmp, file)
+                return
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.02)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("--stop", "--stopp"):
+        write_atomic(COMMAND_FILE, "stop")
+        return
+
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+    except ValueError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    text = get_response(payload)
+    if args and args[0] in ("--preview", "--visa"):
+        sys.stdout.buffer.write((speech_text(text) + "\n").encode("utf-8"))
+        return
+    text = speech_text(text)
+    if not text:
+        return
+    save_response(payload, text, terminal.current_tab())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        log(f"error: {e!r}")

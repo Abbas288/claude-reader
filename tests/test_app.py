@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from unittest.mock import patch, Mock
 
-from prova_bakgrund import gui, hook, vanta
+from audio_fakes import gui, hook, wait_until
 
 
 class AppTest(unittest.TestCase):
@@ -16,59 +16,59 @@ class AppTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.cache = self.root / "cache"
-        self.enterContext(patch.dict(gui, LJUDCACHE=self.cache))
-        self.enterContext(patch.multiple(hook, TMP=self.root / "tmp", LOGG=self.root / "logg"))
+        self.enterContext(patch.dict(gui, AUDIO_CACHE=self.cache))
+        self.enterContext(patch.multiple(hook, TMP=self.root / "tmp", LOG_FILE=self.root / "log"))
 
-    def test_webben_lamnar_claudes_ljud_i_fred(self):
-        fil = gui["Ljudcache"](self.cache)._fil(("kurs", "prov"))
-        fil.parent.mkdir(parents=True)
-        fil.write_bytes(b"ljud")
-        motor = gui["Spelare"](webb=True)
-        self.addCleanup(motor.avsluta)
-        motor.forbered({})
-        self.assertIsNone(motor._trad)
-        self.assertTrue(fil.exists())
+    def test_browser_preserves_claude_audio(self):
+        file = gui["AudioCache"](self.cache)._file(("course", "sample"))
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"audio")
+        engine = gui["Player"](web=True)
+        self.addCleanup(engine.shutdown)
+        engine.prefetch({})
+        self.assertIsNone(engine._thread)
+        self.assertTrue(file.exists())
 
-    def test_forsta_klippet_kan_starta_autoplay(self):
-        sp = gui["Spelare"]()
-        self.addCleanup(sp.avsluta)
-        andra = threading.Event()
-        async def skapa(text, fil):
-            if text == "två":
-                andra.set()
+    def test_first_clip_can_trigger_autoplay(self):
+        sp = gui["Player"]()
+        self.addCleanup(sp.shutdown)
+        second = threading.Event()
+        async def create(text, file):
+            if text == "two":
+                second.set()
                 await asyncio.sleep(30)
-            fil.write_bytes(b"ljud")
-        jobb = gui["Ljudbegaran"]("kurs", 1, "ett två")
-        with patch.multiple(hook, syntetisera=skapa, dela_upp=str.split):
-            sp.forbered({"kurs":jobb})
-            self.assertTrue(andra.wait(6))
-            self.assertEqual(sp.forberedelselage(jobb), "spelbar")
-            k = gui["Kontroll"].__new__(gui["Kontroll"])
-            k.spelare = k._claudespelare = sp
-            k._webbspelare, k._webbkallor = {}, {}
-            k.vald, k.autoplay, k.forbered_fonster = "kurs", True, set()
-            k._auto_ko = gui["Kalla"]("kurs", self.root/"prov", 1)
-            k._senast_sedd = "kurs", k._auto_ko
-            k.kallorna = {"kurs":k._auto_ko}
-            k._ljudbegaranden = {"kurs":jobb}
-            k.starta_upplasning = Mock()
-            k.uppdatera_automatik()
-            k.starta_upplasning.assert_called_once_with(jobb)
+            file.write_bytes(b"audio")
+        job = gui["AudioRequest"]("course", 1, "one two")
+        with patch.multiple(hook, synthesize=create, split_text=str.split):
+            sp.prefetch({"course":job})
+            self.assertTrue(second.wait(6))
+            self.assertEqual(sp.prefetch_state(job), "playable")
+            k = gui["Controller"].__new__(gui["Controller"])
+            k.player = k._claude_player = sp
+            k._web_players, k._web_sources = {}, {}
+            k.selected, k.autoplay, k.prefetch_sources = "course", True, set()
+            k._pending_autoplay = gui["Source"]("course", self.root/"sample", 1)
+            k._last_seen = "course", k._pending_autoplay
+            k.sources = {"course":k._pending_autoplay}
+            k._audio_requests = {"course":job}
+            k.play_request = Mock()
+            k.update_automation()
+            k.play_request.assert_called_once_with(job)
 
-    def test_gammal_webbmarkering_stanger_och_frigor_ljudet(self):
-        k = gui["Kontroll"].__new__(gui["Kontroll"])
-        k._claudespelare = gui["Spelare"]()
-        k.spelare = gui["Spelare"]()
-        webb = k.spelare
-        k.vald = "webb-lokal:1"
-        k._webbspelare = {k.vald:webb}
-        k._webbkallor = {k.vald:gui["Kalla"]("Sida",self.root/"b",2)}
-        k.kallorna = {**k._webbkallor,"kurs":gui["Kalla"]("Kurs",self.root/"a",1)}
-        k._webbtexter = {k.vald:"prov"}
-        k.forbered_fonster, k.lyssnat, k._ljudbegaranden = set(), {}, {}
-        k.spara = k.rita_om = k.uppdatera_automatik = Mock()
-        k.ta_bort_webb(k.vald)
-        self.assertTrue(webb._stangd)
-        self.assertEqual(k.vald,"kurs")
-        self.assertIs(k.spelare,k._claudespelare)
-        self.assertFalse(k._webbtexter)
+    def test_removing_old_selection_releases_audio(self):
+        k = gui["Controller"].__new__(gui["Controller"])
+        k._claude_player = gui["Player"]()
+        k.player = gui["Player"]()
+        web = k.player
+        k.selected = "web-local:1"
+        k._web_players = {k.selected:web}
+        k._web_sources = {k.selected:gui["Source"]("Page",self.root/"b",2)}
+        k.sources = {**k._web_sources,"course":gui["Source"]("Course",self.root/"a",1)}
+        k._web_requests = {k.selected:"sample"}
+        k.prefetch_sources, k.listened, k._audio_requests = set(), {}, {}
+        k.save = k.redraw = k.update_automation = Mock()
+        k.remove_web_source(k.selected)
+        self.assertTrue(web._closed)
+        self.assertEqual(k.selected,"course")
+        self.assertIs(k.player,k._claude_player)
+        self.assertFalse(k._web_requests)

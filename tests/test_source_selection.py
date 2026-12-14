@@ -1,0 +1,336 @@
+import json
+import os
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from test_support import gui, stage
+h = gui["reader_hook"]
+t = gui["terminal"]
+original_start = gui["Player"].start_playback
+
+
+class TabSnapshot:
+    def __init__(self):
+        self.tabs = {"100:1000": "Other", "200:1000": "demo"}
+
+    def snapshot(self):
+        return self.tabs.copy()
+
+    def close(self):
+        pass
+
+
+class ControllerTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=stage)
+        self.addCleanup(temp.cleanup)
+        m = self.folder = Path(temp.name)
+        self.tabs = TabSnapshot()
+        self.other = t.source_key("100:1000")
+        self.demo = t.source_key("200:1000")
+        self.state = m/"preferences.json"
+        self.write_preferences(self.other)
+        for tab in self.tabs.snapshot():
+            t.tab_file(m, tab).write_text(f"Sample response from {self.tabs.tabs[tab]}.", encoding="utf-8")
+        globals_patch = patch.dict(gui, PREFERENCES=self.state, AUDIO_CACHE=m/"cache")
+        globals_patch.start()
+        self.addCleanup(globals_patch.stop)
+        for obj, settings in ((h, {"TEXT_DIR": m, "COMMAND_FILE": m/"cmd", "LOG_FILE": m/"log", "TMP": m/"audio"}),
+                               (t, {"SESSIONS": m/"sessions"})):
+            test = patch.multiple(obj, **settings)
+            test.start()
+            self.addCleanup(test.stop)
+        # Keep even mutations that bypass prefetch preferences inside the test environment.
+        audio = patch.multiple(gui["Player"], prefetch=Mock(), start_playback=Mock())
+        audio.start()
+        self.addCleanup(audio.stop)
+    def write_preferences(self, selected, **state):
+        self.state.write_text(json.dumps({"selected": selected, "pos": [170, 140], **state}), "utf-8")
+
+    def start_controller(self, watcher):
+        self.k = gui["Controller"](watcher)
+        self.addCleanup(self.k.shutdown)
+        self.error = []
+        self.k.root.report_callback_exception = lambda kind, error, tb: self.error.append(error)
+
+
+class PreferenceUpgrade(ControllerTest):
+    def test_legacy_preferences_migrate_without_changing_original(self):
+        self.state = self.folder / "reader_preferences.json"
+        legacy = self.folder / "las_upp_gui.json"
+        data = {"vald": self.demo, "hastighet": 1.5, "kompakt": False,
+                "lyssnat": {self.demo: 7}, "forbered_fonster": [self.demo], "pos": [120, 140]}
+        legacy.write_text(json.dumps(data), "utf-8")
+        with patch.dict(gui, PREFERENCES=self.state):
+            self.start_controller(self.tabs)
+            self.assertEqual(self.k.selected, self.demo)
+            self.assertEqual(self.k.player.speed, 1.5)
+            self.assertEqual(self.k.prefetch_sources, {self.demo})
+            self.assertFalse(self.k.compact)
+            self.assertEqual(self.k.listened[self.demo], 7)
+            self.k.save()
+            saved = json.loads(self.state.read_text("utf-8"))
+            self.assertEqual(saved["selected"], self.demo)
+            self.assertNotIn("vald", saved)
+            self.assertEqual(json.loads(legacy.read_text("utf-8")), data)
+            self.k.switch_source(self.other)
+            self.assertEqual(self.k.load_preferences()["selected"], self.other)
+
+
+class SourceSelection(ControllerTest):
+    def setUp(self):
+        super().setUp()
+        self.start_controller(self.tabs)
+        self.k.open_menu(170, 170)
+        self.k.root.update()
+
+    def rows(self):
+        frame = self.k.menu.winfo_children()[0]
+        table = frame.winfo_children()[0]
+        surface = next(w for w in table.winfo_children() if isinstance(w, tk.Canvas))
+        return {w.cget("text"): w for w in surface.winfo_children()[0].winfo_children()}
+
+    def button(self, text):
+        return self.rows()[text]
+
+    def press(self, button):
+        button.event_generate("<Enter>", x=8, y=8)
+        button.event_generate("<ButtonPress-1>", x=8, y=8)
+        self.k.root.update()
+
+    def release(self, button):
+        button.event_generate("<ButtonRelease-1>", x=8, y=8)
+        self.k.root.update()
+
+    def assert_switched(self):
+        self.assertEqual(self.k.selected, self.demo)
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["selected"], self.demo)
+        self.assertFalse(self.error)
+
+    def test_normal_click(self):
+        button = self.button("demo")
+        self.press(button)
+        self.release(button)
+        self.assert_switched()
+        button.event_generate("<Leave>")
+        self.assertEqual(button.cget("bg"), "#292929")
+        self.assertEqual(self.button("Other").cget("bg"), "#0d0d0d")
+        with patch.object(self.k, "play_request") as start_playback:
+            self.k.play_pause()
+        start_playback.assert_called_once()
+        request = start_playback.call_args.args[0]
+        self.assertEqual(request.source, self.demo)
+        self.assertEqual(request.text.strip(), "Sample response from demo.")
+
+    def test_click_while_another_tab_changes_name(self):
+        button = self.button("demo")
+        self.press(button)
+        self.tabs.tabs["100:1000"] = "ZZ renamed"
+        self.k._refresh_menu(self.k.refresh_sources())
+        self.k.root.update()
+        self.assertIs(self.button("demo"), button)
+        self.release(button)
+        self.assert_switched()
+        self.assertEqual(self.button("ZZ renamed").cget("text"), "ZZ renamed")
+
+    def test_click_during_brief_focus_change(self):
+        button = self.button("demo")
+        self.press(button)
+        menu = self.k.menu
+        with patch.object(menu, "focus_displayof", return_value=None):
+            menu.event_generate("<FocusOut>")
+            self.k.root.update()
+        self.assertIs(self.k.menu, menu)
+        self.release(button)
+        self.assert_switched()
+
+    def test_tab_closed_during_click_is_not_selected(self):
+        button = self.button("demo")
+        self.press(button)
+        del self.tabs.tabs["200:1000"]
+        self.release(button)
+        self.assertEqual(self.k.selected, self.other)
+        self.assertFalse(button.winfo_exists())
+        self.assertFalse(self.error)
+
+    def test_menu_shows_rename_after_stop_already_refreshed_tabs(self):
+        self.tabs.tabs["200:1000"] = "ZZ renamed"
+        h.COMMAND_FILE.write_bytes(b"stop")
+        self.k.root.after_cancel(self.k._refresh_timer)
+        self.k.update()
+        self.assertIn("ZZ renamed", self.rows())
+        self.assertNotIn("demo", self.rows())
+        self.assertFalse(self.error)
+
+    def test_pending_menu_refresh_runs_on_release_without_new_tab_event(self):
+        button = self.button("demo")
+        self.press(button)
+        self.tabs.tabs["100:1000"] = "ZZ renamed"
+        self.k.stop_playback()
+        self.k._refresh_menu(False)
+        # Releasing outside the row should finish the refresh without selecting the source.
+        button.event_generate("<Leave>")
+        self.release(button)
+        self.assertEqual(self.k.selected, self.other)
+        self.assertIn("ZZ renamed", self.rows())
+        self.assertFalse(self.error)
+
+
+class Autoplay(ControllerTest):
+    def setUp(self):
+        super().setUp()
+        self.write_preferences(self.demo, autoplay=True)
+        state = patch.object(gui["Player"], "prefetch_state", return_value="loading")
+        state.start()
+        self.addCleanup(state.stop)
+
+    def reload_sources(self):
+        self.k.refresh_sources()
+        self.k.update_automation()
+
+    def write_response(self, text, timestamp):
+        source = self.k.sources[self.demo]
+        source.file.write_text(text, encoding="utf-8")
+        os.utime(source.file, (timestamp, timestamp))
+
+    def new_response(self, text):
+        self.write_response(text, self.k.sources[self.demo].modified_at + 10)
+        self.reload_sources()
+
+    def start_with_delayed_snapshot(self):
+        with patch.object(t.threading, "Thread"):
+            watcher = t.TerminalWatcher(self.folder/"tab_bindings.json")
+        self.start_controller(watcher)
+        return watcher
+
+    def publish_snapshot(self, watcher, snapshot):
+        with watcher._mutex:
+            watcher._snapshot = snapshot
+        self.reload_sources()
+
+    def test_initial_snapshot_does_not_read_old_response(self):
+        watcher = self.start_with_delayed_snapshot()
+        self.assertIsNone(self.k.selected)
+        self.publish_snapshot(watcher, self.tabs.snapshot())
+        self.assertEqual(self.k.selected, self.demo)
+        self.assertIsNone(self.k._pending_autoplay)
+        self.assertEqual(self.k.player.prefetch.call_args.args[0], {})
+        self.new_response("New response after startup.")
+        self.k.player.prefetch_state.return_value = "ready"
+        self.k.update_automation()
+        self.k.player.start_playback.assert_called_once_with("New response after startup.", self.demo, self.k.sources[self.demo].modified_at)
+
+    def test_empty_snapshot_is_valid_initial_state(self):
+        watcher = self.start_with_delayed_snapshot()
+        self.publish_snapshot(watcher, {})
+        self.publish_snapshot(watcher, {"200:1000": "demo"})
+        self.assertIsNotNone(self.k._pending_autoplay)
+
+    def test_stop_cancels_autoplay_fetch(self):
+        self.start_controller(self.tabs)
+        self.new_response("New response.")
+        self.assertIsNotNone(self.k._pending_autoplay)
+        self.assertIn(self.demo, self.k.player.prefetch.call_args.args[0])
+        self.k.player.prefetch.reset_mock()
+        self.k.stop_playback()
+        self.k.player.prefetch.assert_called_once_with({}, set())
+        self.assertIsNone(self.k._pending_autoplay)
+
+    def test_stop_preserves_explicit_prefetch(self):
+        self.write_preferences(self.demo, autoplay=True, prefetch_sources=[self.demo])
+        self.start_controller(self.tabs)
+        self.new_response("New response.")
+        with patch.object(self.k, "read_audio_request", return_value=None) as read_audio_request:
+            self.k.stop_playback()
+            self.k.update_automation()
+        read_audio_request.assert_not_called()
+        self.assertIn(self.demo, self.k.player.prefetch.call_args.args[0])
+        self.assertIsNone(self.k._pending_autoplay)
+
+    def test_final_synthesis_failure_clears_autoplay_queue(self):
+        self.start_controller(self.tabs)
+        self.new_response("New response.")
+        self.assertIsNotNone(self.k._pending_autoplay)
+        self.k.player.prefetch_state.return_value = "error"
+        self.k.update_automation()
+        self.assertIsNone(self.k._pending_autoplay)
+        self.k.player.start_playback.assert_not_called()
+        self.assertIn("retry", self.k.tooltip_text("play"))
+        self.k.player.prefetch_state.return_value = "loading"
+        self.new_response("Response after the error.")
+        self.k.player.prefetch_state.return_value = "ready"
+        self.k.update_automation()
+        self.k.player.start_playback.assert_called_once_with("Response after the error.", self.demo, self.k.sources[self.demo].modified_at)
+
+    def test_play_icon_shows_synthesis_failure(self):
+        self.start_controller(self.tabs)
+        self.new_response("New response.")
+        self.k.player.prefetch_state.return_value = "error"
+        self.k.update_automation()
+        with patch.object(self.k.surface, "show") as show:
+            self.k.redraw()
+        self.assertEqual(show.call_args.args[0].state, "error")
+
+    def test_autoplay_waits_for_current_version_if_text_changes_during_read(self):
+        self.start_controller(self.tabs)
+        timestamp = self.k.sources[self.demo].modified_at + 10
+        self.write_response("First version.", timestamp)
+        self.k.refresh_sources()
+        self.write_response("Latest version.", timestamp + 10)
+        self.k.player.prefetch_state.return_value = "ready"
+        self.k.update_automation()
+        self.k.player.start_playback.assert_not_called()
+        self.reload_sources()
+        self.k.player.start_playback.assert_called_once_with("Latest version.", self.demo, self.k.sources[self.demo].modified_at)
+
+
+class Pause(ControllerTest):
+    def test_switch_claude_tabs_and_resume(self):
+        sp = self.k.player
+        sp._request = self.k.read_audio_request(self.other, self.k.sources[self.other])
+        sp._position = 14300
+        self.k.switch_source(self.demo)
+        self.k.switch_source(self.other)
+        self.assertIn("0:14", self.k.tooltip_text("play"))
+        with patch.object(sp, "_start_engine"), patch.object(sp, "start_playback", original_start.__get__(sp)):
+            self.k.play_pause()
+        self.assertEqual(sp.playback_time()[0], 14300)
+
+    def setUp(self):
+        super().setUp()
+        self.start_controller(self.tabs)
+        player = self.k.player
+        player._state, player._source, player._paused = "playing", self.other, True
+        self.file = self.k.sources[self.other].file
+
+    def test_resume_same_response_after_new_text(self):
+        self.file.write_text("New response while playback is paused.", encoding="utf-8")
+        with patch.object(self.k, "play_request") as start_playback:
+            self.k.play_pause()
+        start_playback.assert_not_called()
+        self.assertEqual(self.k.player.status(), ("playing", self.other))
+
+    def test_resume_after_text_file_disappears(self):
+        self.file.unlink()
+        self.k.refresh_sources()
+        with patch.object(self.k.surface, "show") as show:
+            self.k.redraw()
+        self.assertEqual(show.call_args.args[0].state, "paused")
+        self.assertTrue(show.call_args.args[0].can_play)
+        with patch.object(self.k, "play_request") as start_playback:
+            self.k.play_pause()
+        start_playback.assert_not_called()
+        self.assertEqual(self.k.player.status(), ("playing", self.other))
+
+    def test_restarting_from_beginning_is_explicit(self):
+        with patch.object(self.k, "play_request") as start_playback:
+            self.k.play_pause(from_start=True)
+        start_playback.assert_called_once()
+        self.assertEqual(start_playback.call_args.args[0].source, self.other)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,64 @@
+import asyncio
+import json
+import os
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+from test_support import gui, stage
+h=gui["reader_hook"]
+
+
+class LocalVoice(unittest.IsolatedAsyncioTestCase):
+    async def test_private_text_never_reaches_edge(self):
+        with patch.object(h.PiperSession,"write_clip",new=AsyncMock(side_effect=RuntimeError())),patch.object(h,"edge_speech",new_callable=AsyncMock) as edge:
+            async with h.voice_session() as session:
+                session.allow_edge=False
+                with self.assertRaises(RuntimeError):
+                    await h.synthesize("Private sample.",Path("sample.mp3"))
+            edge.assert_not_awaited()
+
+
+class Selection(unittest.TestCase):
+    def test_native_message_to_source_menu_and_back(self):
+        self.check_selection("title")
+
+    def test_existing_extension_can_still_send_selections(self):
+        self.check_selection("titel")
+
+    def check_selection(self, title_field):
+        # Hold the mutex to isolate this test even when the widget is closed.
+        import ctypes
+        from ctypes import wintypes
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        kernel.CreateMutexW.restype=wintypes.HANDLE
+        mutex=kernel.CreateMutexW(None,False,"ClaudeLasUppGui")
+        self.addCleanup(kernel.CloseHandle,wintypes.HANDLE(mutex))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            msg={"text":"A sample selection.",title_field:"A short title","sofie":False}
+            body=json.dumps(msg).encode()
+            host=stage/"browser"/"ReadSelection.exe"
+            p=subprocess.run([str(host)],input=struct.pack("<I",len(body))+body,capture_output=True,env={**os.environ,"LOCALAPPDATA":d},check=True)
+            self.assertTrue(json.loads(p.stdout[4:])["ok"])
+            inbox=root/"Claude Reader"/"browser-queue"
+            k=gui["Controller"].__new__(gui["Controller"])
+            k._claude_player=k.player=gui["Player"]()
+            k._claude_player._state,k._claude_player._source="playing","claude"
+            k._web_sources={}; k._web_requests={}; k._web_players={}
+            k.selected="claude"; k.sources={"claude":gui["Source"]("Terminal",root/"sample",1)}
+            k.refresh_sources=lambda:k.sources.update(k._web_sources)
+            k.play_request=Mock()
+            k.reset_autoplay=k.update_automation=k.save=k.redraw=Mock()
+            with patch.dict(gui,WEB_QUEUE=inbox):
+                k.receive_selection()
+            self.assertFalse(list(inbox.glob("*.json")))
+            self.assertTrue(k.selected.startswith("web-local:"))
+            self.assertEqual(k.sources[k.selected].name,msg[title_field])
+            self.assertEqual(k.play_request.call_args.args[0].text,msg["text"])
+            self.assertEqual(k._claude_player.status(),("paused","claude"))
+            k.switch_source("claude")
+            self.assertIs(k.player,k._claude_player)
+            self.assertEqual(k.player.status(),("paused","claude"))

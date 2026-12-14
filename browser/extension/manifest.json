@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Läs markering",
-  "version": "1.0",
+  "name": "Read selection",
+  "version": "1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqLE5mO2VD3kCkHOsaB4lQwBLdYot+heAf9poN8WNEUo+FYhVh8v9FOwEMVwNbOwb3CNaDz9B4PsLt3fPJgc6HGqVMgNW/EvIFwW9ixgNO2NiEPZJQ7KBa7v8rFkjqXEQr9yV286dfMsTE4qoEEpi1nC1hS/Tqg736ovic+jZ/O7p7nbR98cYOXxpSiB0ik69VjSX4uMoeVEknpBRSr1RVg5KoY42ullsvpUgntAfVCWhrWlLgEioDIh834GryNSCume0WPYft5bdNrP8/a9XWi5LXt1dr7wwiaFqNFJzSiT9skDpnljVxo47gjOFd8XC8iYrPqdympoeYbgpYzRtTwIDAQAB",
   "permissions": [
     "contextMenus",
@@ -10,25 +10,25 @@
     "storage"
   ],
   "background": {
-    "service_worker": "bakgrund.js"
+    "service_worker": "background.js"
   },
   "options_ui": {
-    "page": "val.html",
+    "page": "options.html",
     "open_in_tab": false
   },
   "action": {
-    "default_title": "Läs markering – inställningar",
+    "default_title": "Read selection – settings",
     "default_icon": {
-      "16": "ikon-16.png",
-      "32": "ikon-32.png",
-      "48": "ikon-48.png",
-      "128": "ikon-128.png"
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
     }
   },
   "icons": {
-    "16": "ikon-16.png",
-    "32": "ikon-32.png",
-    "48": "ikon-48.png",
-    "128": "ikon-128.png"
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
   }
 }

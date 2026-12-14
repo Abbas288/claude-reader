@@ -1,0 +1,78 @@
+import asyncio
+import gc
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from audio_fakes import FakeAudio, gui, hook, audio_request, wait_until
+
+
+class ProgressivePlayback(unittest.TestCase):
+    def test_reuse_completed_audio_after_tab_switch(self):
+        gc.collect()
+        audio = FakeAudio()
+        parts, jump = [], []
+        async def synthesis(text, file):
+            parts.append(text)
+            file.write_bytes(bytes(60000))
+        def mci(row):
+            if row.endswith(" length"): return "10000"
+            if row.endswith(" position"): return "3700"
+            if row.startswith("seek "): jump.append(row)
+            return audio.mci(row)
+        with tempfile.TemporaryDirectory() as root, patch.dict(gui, AUDIO_CACHE=Path(root)/"cache"), patch.multiple(
+                hook, TMP=Path(root), LOG_FILE=Path(root)/"test.log", synthesize=synthesis, mci=mci):
+            sp = gui["Player"]()
+            try:
+                for source in ("A", "B"):
+                    sp.start_playback(source, source, 1)
+                    wait_until(lambda: sp.playback_time() == (3700, 10000) and sp.state == "playing")
+                    sp.leave_source()
+                sp.start_playback("A", "A", 1)
+                wait_until(lambda: sp.state == "playing")
+                self.assertEqual(parts, ["A", "B"])
+                self.assertTrue(jump[-1].endswith(" to 3700"))
+            finally:
+                sp.shutdown()
+
+    def test_play_during_prefetch_and_pause(self):
+        gc.collect()  # Release earlier Tk fixtures on the main thread.
+        audio = FakeAudio()
+        last = threading.Event()
+        first = threading.Event()
+        text = "First part. Second part. Third part."
+        parts = text.split(". ")
+        async def synthesis(bit, file):
+            if bit == parts[0]:
+                first.set()
+            if bit == parts[1]:
+                while not last.is_set():
+                    await asyncio.sleep(.01)
+            file.write_bytes(bit.encode())
+
+        with tempfile.TemporaryDirectory() as root, patch.multiple(hook, TMP=Path(root), LOG_FILE=Path(root)/"test.log"), patch.dict(gui, AUDIO_CACHE=Path(root)/"cache"), patch.multiple(hook, split_text=lambda _: parts, synthesize=synthesis, mci=audio.mci):
+            sp = gui["Player"]()
+            job = audio_request("test", 1, text)
+            try:
+                sp.prefetch({"test": job}, {"test"})
+                self.assertTrue(first.wait(10), (Path(root)/"test.log").read_bytes() if (Path(root)/"test.log").exists() else sp.status())
+                sp.start_playback(text, "test", 1)
+                wait_until(lambda: len(audio.played) == 1, seconds=2)
+                sp.toggle_pause()
+                wait_until(lambda: audio.state == "paused")
+                last.set()
+                wait_until(lambda: sp.prefetch_state(job) == "ready")
+                self.assertEqual(len(audio.played), 1)
+                sp.toggle_pause()
+                wait_until(lambda: audio.state == "playing")
+                audio.allow_finish.set()
+                wait_until(lambda: sp.state == "idle")
+                self.assertEqual([data.decode() for _, data in audio.played], parts)
+            finally:
+                last.set()
+                sp.shutdown()
+
+if __name__ == "__main__":
+    unittest.main()

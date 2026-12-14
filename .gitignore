@@ -19,3 +19,9 @@ las_upp_fliksessioner/
 .env*
 .claude/
 .vscode/
+
+*.command
+*.received
+reader_preferences.json
+tab_bindings.json
+tab_sessions/

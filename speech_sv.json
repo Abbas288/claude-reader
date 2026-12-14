@@ -1,0 +1,31 @@
+{
+  "abbreviations": {
+    "t.ex.": "till exempel",
+    "bl.a.": "bland annat",
+    "dvs.": "det vill säga",
+    "osv.": "och så vidare",
+    "m.m.": "med mera",
+    "s.k.": "så kallad"
+  },
+  "inline_command": "kommandot i texten",
+  "code_block": "Kodexemplet finns i texten.",
+  "times": "gånger",
+  "comparisons": {
+    "<": "mindre än",
+    ">": "större än",
+    "<=": "högst",
+    ">=": "minst"
+  },
+  "range": "\\1 till \\2",
+  "page": "sidan \\1",
+  "symbols": {
+    "→": " till ",
+    "≥": " minst ",
+    "≤": " högst ",
+    "×": " gånger ",
+    "–": ", ",
+    "—": ", ",
+    "Σ": " summan av ",
+    "…": "..."
+  }
+}
