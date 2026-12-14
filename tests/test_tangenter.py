@@ -17,9 +17,10 @@ class Tangenter(unittest.TestCase):
         bindings={}
         k.rot.bind=bindings.__setitem__
         k.bind_speltangenter(k.rot)
-        for key in ("space","Left","Right","plus","minus","Down","Shift-F10"):
+        for key in ("space","Left","Right","Home","plus","minus","Down","Shift-F10"):
             self.assertEqual(bindings[f"<{key}>"](SimpleNamespace(keysym=key.split("-")[-1],widget=k.rot)),"break")
         k.spela_pausa.assert_called_once()
+        k.spelare.sok_till.assert_called_once_with(0)
         self.assertEqual([x.args[0] for x in k.spelare.hoppa.call_args_list],[-10,10])
         self.assertEqual([x.args[0] for x in k.valj_fart.call_args_list],[1.25,0.75])
         self.assertEqual([x.kwargs["atgarder"] for x in k.oppna_meny.call_args_list],[False,True])

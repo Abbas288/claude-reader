@@ -150,6 +150,19 @@ WEBBKO = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local
 HASTIGHETER = (0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 
 
+def mp3_tid(fil):
+    # Både Piper-konverteringen och Edge ger 48 kbit/s, alltså sex byte per ms.
+    try:
+        return fil.stat().st_size // 6
+    except OSError:
+        return 0
+
+
+def tidskod(ms):
+    minuter, sekunder = divmod(ms // 1000, 60)
+    return f"{minuter}:{sekunder:02d}"
+
+
 class Spelare:
     """Förbereder tal parallellt och spelar färdigt ljud från en bakgrundstråd."""
 
@@ -158,6 +171,9 @@ class Spelare:
         self.aliasprefix = f"webblas{id(self)}x" if webb else "las"
         self._villkor = threading.RLock()
         self._hopp = 0
+        self._position = 0
+        self._mal = self._langd = None
+        self._bokmarken = {}
         self.fart = 1.0
         self._gen = 0
         self._lage, self._kalla = "tyst", None
@@ -188,6 +204,11 @@ class Spelare:
         with self._villkor:
             if self._stangd:
                 return
+            marke = self._bokmarken.pop(kalla, None)
+            self._mal = self._langd = None
+            self._position = 0
+            if marke and marke[:2] == (andringstid, Ljudcache._hash(text)):
+                self._mal = marke[2]
             self._hopp = 0
             self._gen += 1
             self._paus = False
@@ -238,9 +259,41 @@ class Spelare:
             loop, signal = self._vackning
             loop.call_soon_threadsafe(signal.set)
 
+    def speltid(self):
+        with self._villkor:
+            tid = self._position if self._mal is None else self._mal
+            tid = max(0, tid + self._hopp)
+            return (min(tid, self._langd) if self._langd else tid), self._langd
+
+    def sok_till(self, ms):
+        with self._villkor:
+            if self._lage in ("spelar", "laddar"):
+                self._mal = max(0, min(ms, self._langd - 1) if self._langd else ms)
+                self._hopp = 0
+
+    def lamna_kalla(self):
+        with self._villkor:
+            svar = self._bestallning
+            tid, langd = self.speltid()
+            if svar and tid and (not langd or tid < langd):
+                self._bokmarken[svar.kalla] = (svar.andringstid, Ljudcache._hash(svar.text), tid)
+            self.stoppa()
+
+    def glom_position(self, kalla):
+        with self._villkor:
+            if self._bokmarken.pop(kalla, None):
+                self._vack_motor()
+
+    def sparad_tid(self, kalla, andringstid):
+        with self._villkor:
+            marke = self._bokmarken.get(kalla)
+            return marke[2] if marke and marke[0] == andringstid else None
+
     def stoppa(self):
         with self._villkor:
             self._hopp = 0
+            self._position = 0
+            self._mal = self._langd = None
             self._gen += 1
             self._bestallning = None
             self._paus = False
@@ -308,6 +361,7 @@ class Spelare:
                 with self._villkor:
                     gen, stangd = self._gen, self._stangd
                     begaran, bakgrund = self._bestallning, self._bakgrund
+                    bokmarken = dict(list(self._bokmarken.items())[-4:])
                     sparfonster = self._sparfonster or frozenset()
                 ny_spelning = gen != spelgeneration
                 if spelning is not None and (ny_spelning or stangd):
@@ -345,6 +399,11 @@ class Spelare:
                                 cache.spara(jobb, uppgift.result())
                                 sparade[kalla] = jobb
                 behall = {jobb.ljudnyckel for jobb in bakgrund.values()} | set(fardiga.values()) | {vald, senaste_manuell}
+                # Återanvänd färdigt ljud utan att starta ny syntes i bakgrunden.
+                for jobb, (_, uppgift) in ljudjobb.items():
+                    if (jobb[0] in bokmarken and uppgift.done() and not uppgift.cancelled()
+                            and uppgift.exception() is None and Ljudcache._hash(jobb[1]) == bokmarken[jobb[0]][1]):
+                        behall.add(jobb)
                 for jobb, (katalog, uppgift) in list(ljudjobb.items()):
                     nytt_forsok = (jobb == vald and ny_spelning and uppgift.done()
                                    and (uppgift.cancelled() or uppgift.exception() is not None or jobb in self._ogiltiga_ljud))
@@ -494,8 +553,16 @@ class Spelare:
         lista = self._spellista(uppgift, klipp, klara)
         nasta = None
         filer = []
+        granser = [0]
         nr = start = 0
-        markerad = False
+        def klar(jobb):
+            if not jobb.cancelled() and jobb.exception() is None:
+                langd = mp3_tid(jobb.result())
+                with self._villkor:
+                    if self._gen == gen:
+                        self._langd = langd or None
+
+        uppgift.add_done_callback(klar)
         try:
             while self._aktiv(gen):
                 if nr == len(filer):
@@ -505,8 +572,14 @@ class Spelare:
                         await asyncio.wait([nasta], timeout=0.05)
                     if not nasta.done():
                         with self._villkor:
+                            if self._gen != gen:
+                                return
+                            if self._mal is not None:
+                                start = self._mal - granser[nr]
+                                self._mal = None
                             start += self._hopp
                             self._hopp = 0
+                            self._position = max(0, granser[nr] + start)
                         if start < 0 and nr:
                             nr -= 1
                         else:
@@ -517,17 +590,28 @@ class Spelare:
                     if fil is None:
                         break
                     filer.append(fil)
+                    granser.append(granser[-1] + mp3_tid(fil))
                 try:
-                    tid = None if markerad else begaran.andringstid
-                    if start:
-                        resultat = await self._spela(gen, filer[nr], nr, tid, start)
-                    else:
-                        resultat = await self._spela(gen, filer[nr], nr, tid)
+                    with self._villkor:
+                        if self._gen != gen:
+                            return
+                        bas, slut = granser[nr:nr+2]
+                        self._position = max(0, (slut if start < 0 else bas) + start)
+                        # Passera hela mellanliggande klipp utan att öppna dem i MCI.
+                        if self._mal is None and not self._hopp and slut > bas:
+                            if start >= slut - bas:
+                                start -= slut - bas
+                                nr += 1
+                                continue
+                            if start < bas - slut and nr:
+                                start += slut - bas
+                                nr -= 1
+                                continue
+                    resultat = await self._spela(gen, filer[nr], nr, begaran.andringstid, start, bas)
                     if isinstance(resultat, tuple):
                         riktning, start = resultat
                         nr += riktning
                     else:
-                        markerad = True
                         nr += 1
                         start = 0
                 except RuntimeError as fel:
@@ -540,6 +624,7 @@ class Spelare:
                 las_upp.logga(f"Uppspelningen avbröts: {fel!r}")
                 lage = "fel"
         finally:
+            uppgift.remove_done_callback(klar)
             if nasta is not None:
                 nasta.cancel()
                 await asyncio.gather(nasta, return_exceptions=True)
@@ -547,29 +632,43 @@ class Spelare:
             with self._villkor:
                 if self._gen == gen:
                     self._bestallning = None
+                    self._position = self._hopp = 0
+                    self._mal = self._langd = None
                     self._lage = lage
                     self._paus = False
                     if lage == "tyst":
                         self._kalla = None
                     self._vack_motor()
 
-    async def _spela(self, gen, mp3, nr, andringstid, start=0):
+    async def _spela(self, gen, mp3, nr, andringstid, start=0, bas=0):
         alias = f"{self.aliasprefix}{gen}_{nr}"
         las_upp.mci(f'open "{mp3}" type mpegvideo alias {alias}')
         try:
             startad = hord = False
             satt_fart = 1.0
             vanta_till = 0
+            mat_vid = 0
             while True:
                 with self._villkor:
                     if self._gen != gen:
                         return False
                     paus, fart, hopp = self._paus, self.fart, self._hopp
+                    absolut = self._mal
+                    self._mal = None
                     self._hopp = 0
-                if hopp or start:
+                if hopp or start or absolut is not None:
                     langd = int(las_upp.mci(f"status {alias} length"))
-                    position = (langd + start if start < 0 else start) if start else int(las_upp.mci(f"status {alias} position"))
+                    if absolut is not None:
+                        position = absolut - bas
+                    elif start:
+                        position = langd + start if start < 0 else start
+                    else:
+                        position = int(las_upp.mci(f"status {alias} position"))
                     mal = position + hopp
+                    with self._villkor:
+                        if self._gen != gen:
+                            return False
+                        self._position = max(0, bas + mal)
                     if mal < 0 and nr:
                         return -1, mal
                     if mal >= langd:
@@ -577,6 +676,7 @@ class Spelare:
                     las_upp.mci(f"seek {alias} to {max(0, mal)}")
                     start = 0
                     startad = False
+                    mat_vid = 0
                 if fart != satt_fart:
                     las_upp.mci(f"set {alias} speed {round(fart * 1000)}")
                     satt_fart = fart
@@ -589,6 +689,16 @@ class Spelare:
                         await asyncio.sleep(0.05)
                         continue
                 status = las_upp.mci(f"status {alias} mode")
+                if status == "playing" and (paus or time.monotonic() >= mat_vid):
+                    mat_vid = time.monotonic() + 0.15
+                    try:
+                        position = int(las_upp.mci(f"status {alias} position"))
+                    except (RuntimeError, ValueError):
+                        pass  # En missad tidsmätning får inte avbryta ljudet.
+                    else:
+                        with self._villkor:
+                            if self._gen == gen:
+                                self._position = bas + position
                 # Ett kort klipp kan hinna avslutas innan första statuskontrollen.
                 kort_klipp_klart = False
                 if status == "stopped" and not hord:
@@ -602,9 +712,9 @@ class Spelare:
                     hord = True
                     with self._villkor:
                         if self._gen == gen:
-                            self._lage = "spelar"
-                            if nr == 0 and andringstid is not None:
+                            if self._lage == "laddar" and andringstid is not None:
                                 self.lyssnat.put((self._kalla, andringstid))
+                            self._lage = "spelar"
                 if status == "stopped" and hord:
                     return True
                 if paus and status == "playing":
@@ -889,7 +999,7 @@ class Kontroll:
                 ny.satt_fart(self.spelare.fart)
                 self.spelare = ny
             if self.spelare.kalla not in (None, namn):
-                self.spelare.stoppa()
+                self.spelare.lamna_kalla()
             self.vald = namn
             self._lasfel = None
             self.nollstall_autoplay()
@@ -954,6 +1064,7 @@ class Kontroll:
 
     def stoppa_upplasning(self):
         self.hamta_kallor()
+        self.spelare.glom_position(self.vald)
         self.nollstall_autoplay()
         if self.vald not in self.forbered_fonster:
             self._ljudbegaranden.pop(self.vald, None)
@@ -1034,6 +1145,8 @@ class Kontroll:
                 self.spela_pausa()
             elif tangent in ("Left", "Right"):
                 self.spelare.hoppa(-10 if tangent == "Left" else 10)
+            elif tangent == "Home":
+                self.spelare.sok_till(0)
             elif tangent in ("plus", "minus", "KP_Add", "KP_Subtract"):
                 steg = 1 if tangent in ("plus", "KP_Add") else -1
                 i = HASTIGHETER.index(self.spelare.fart)
@@ -1046,7 +1159,7 @@ class Kontroll:
                 self.oppna_meny(self.rot.winfo_rootx(), self.rot.winfo_rooty(),
                                 atgarder=tangent == "F10")
             return "break"
-        for tangent in ("space", "Left", "Right", "plus", "minus", "KP_Add", "KP_Subtract", "Down", "Shift-F10"):
+        for tangent in ("space", "Left", "Right", "Home", "plus", "minus", "KP_Add", "KP_Subtract", "Down", "Shift-F10"):
             fonster.bind(f"<{tangent}>", kommando)
 
     def oppna_vid_hover(self):
@@ -1062,8 +1175,12 @@ class Kontroll:
             return "Stoppa uppläsningen (Ctrl+Alt+Q)"
         if self._lasfel == self.vald and self.vald:
             return "Svaret kunde inte läsas. Klicka för att försöka igen."
+        if self.har_svar():
+            tid = self.spelare.sparad_tid(self.vald, self.kallorna[self.vald].andringstid)
+            if tid:
+                return f"Fortsätt vid {tidskod(tid)} · {vald}"
         if kalla == self.vald:
-            texter = {"spelar": "Pausa · Rulla ±10 s · Högerklicka för hastighet", "paus": "Fortsätt · Rulla ±10 s · Högerklicka för hastighet", "laddar": "Förbereder ljud. Klicka för att pausa.",
+            texter = {"spelar": "Pausa · Rulla ±10 s · Högerklicka för tid och fart", "paus": "Fortsätt · Rulla ±10 s · Högerklicka för tid och fart", "laddar": "Förbereder ljud. Klicka för att pausa.",
                       "fel": "Uppläsningen avbröts. Klicka för att försöka igen."}
             if lage == "laddar" and forberett is None and self.vald not in self.forbered_fonster:
                 return "Skapar ljud efter klicket. Bakgrundsförberedelse är av."
@@ -1215,6 +1332,8 @@ class Kontroll:
         if nya == self.kallorna:
             return False
         gammal, kalla = self.vald, self.kallorna.get(self.vald)
+        for nyckel in self.kallorna.keys() - nya.keys():
+            self._claudespelare.glom_position(nyckel)
         for nyckel in tuple(self._ljudbegaranden):
             gammal_kalla = self.kallorna.get(nyckel)
             ny = nya.get(nyckel)
@@ -1396,6 +1515,7 @@ class Kontroll:
                 ("Öppna spelaren", "Ctrl+Alt+U"),
                 ("Spela / pausa", "Mellanslag"),
                 ("Hoppa 10 s", "←   →"),
+                ("Till början", "Home"),
                 ("Hastighet", "−   +"),
                 ("Välj källa", "↓   ↑   Enter"),
                 ("Stäng markering", "Del i listan"),
@@ -1417,6 +1537,56 @@ class Kontroll:
         meny.deiconify()
         meny.focus_force()
         return "break"
+
+    def skapa_tidslinje(self, ram, bg, pad):
+        rad = tk.Frame(ram, bg=bg)
+        nu = tk.Label(rad, text="0:00", font=self.textfont, bg=bg, fg="white")
+        slut = tk.Label(rad, text="–:––", font=self.textfont, bg=bg, fg="#bbbbbb")
+        nu.pack(side="left")
+        slut.pack(side="right")
+        spar = tk.Canvas(rad, width=1, height=4*pad, bg=bg, bd=0, highlightthickness=0)
+        spar.pack(side="left", fill="both", expand=True, padx=pad)
+        drag = None
+
+        def rita(e=None):
+            tid, langd = self.spelare.speltid()
+            if drag is not None and drag[:2] == (self.spelare, self.spelare._gen):
+                tid = drag[2]
+            nu.configure(text=tidskod(tid))
+            slut.configure(text=tidskod(langd) if langd else "–:––")
+            spar.configure(cursor="hand2" if langd else "arrow")
+            spar.delete("all")
+            x, y = spar.winfo_width() - pad, spar.winfo_height() // 2
+            if x <= pad:
+                return
+            bredd = max(2, pad // 2)
+            spar.create_line(pad, y, x, y, width=bredd, fill="#505050", capstyle="round")
+            if langd:
+                mitt = pad + round((x - pad) * tid / langd)
+                spar.create_line(pad, y, mitt, y, width=bredd, fill="white", capstyle="round")
+                spar.create_oval(mitt-pad, y-pad, mitt+pad, y+pad, fill="white", outline="")
+
+        def sok(e, borja=False, slapp=False):
+            nonlocal drag
+            _, langd = self.spelare.speltid()
+            version = (self.spelare, self.spelare._gen)
+            if not langd or (not borja and (drag is None or drag[:2] != version)):
+                drag = None
+                return
+            andel = (e.x - pad) / max(1, spar.winfo_width() - 2*pad)
+            tid = round(langd * min(1, max(0, andel)))
+            if slapp:
+                drag = None
+                self.spelare.sok_till(tid)
+            else:
+                drag = (*version, tid)
+            rita()
+
+        spar.bind("<Configure>", rita)
+        spar.bind("<ButtonPress-1>", lambda e: sok(e, borja=True))
+        spar.bind("<B1-Motion>", sok)
+        spar.bind("<ButtonRelease-1>", lambda e: sok(e, slapp=True))
+        return rad, rita
 
     def oppna_spelmeny(self):
         self.satt_hover(None)
@@ -1458,9 +1628,22 @@ class Kontroll:
         varde = tk.Label(rad, width=5, bg=bg, fg=fg, font=self.textfont)
         varde.grid(row=0, column=2)
         plus = knapp(rad, "+", lambda: andra(1), 3)
+        tidsrad, rita_tid = self.skapa_tidslinje(ram, bg, pad)
+        visad = False
 
         def uppdatera(*args, **kwargs):
+            nonlocal visad
             aktiv = self.spelare.lage in ("paus", "spelar", "laddar")
+            if aktiv != visad:
+                visad = aktiv
+                if aktiv:
+                    tidsrad.pack(fill="x", before=hopp, pady=(0, pad))
+                else:
+                    tidsrad.pack_forget()
+                if meny.winfo_ismapped():
+                    self.placera_popup(meny)
+            if aktiv:
+                rita_tid()
             for b, tillaten in ((bak, aktiv), (fram, aktiv),
                                 (minus, self.spelare.fart > HASTIGHETER[0]),
                                 (plus, self.spelare.fart < HASTIGHETER[-1])):
@@ -2008,6 +2191,8 @@ class Kontroll:
         if begaran is None or begaran.andringstid != kalla.andringstid:
             begaran = self.las_ljudbegaran(self.vald, kalla)
         if begaran is not None:
+            if fran_borjan:
+                self.spelare.glom_position(self.vald)
             self.starta_upplasning(begaran)
 
     def las_ljudbegaran(self, nyckel, kalla):

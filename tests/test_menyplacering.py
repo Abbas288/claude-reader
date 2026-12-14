@@ -33,4 +33,23 @@ class Placering(unittest.TestCase):
                 self.assertEqual(m.winfo_rootx(),max(v,min(h-m.winfo_width(),x+(90-m.winfo_width())//2)))
                 ovan=y-6-m.winfo_height()
                 self.assertEqual(m.winfo_rooty(),ovan if ovan>=t else y+28+6)
+                bredd = m.winfo_width()
+                k.spelare._lage = "spelar"
+                k.spelare._langd = 60000
+                k.spelare._paus = True
+                k._uppdatera_meny(False)
+                k.rot.update()
+                self.assertEqual(m.winfo_width(), bredd)
+                self.assertLessEqual(m.winfo_rooty()+m.winfo_height(), b)
+                self.assertGreaterEqual(m.winfo_rooty(), t)
+                ram = m.winfo_children()[0]
+                spar = next(w for rad in ram.winfo_children() for w in rad.winfo_children()
+                            if isinstance(w, tk.Canvas))
+                spar.event_generate("<ButtonPress-1>", x=5, y=4)
+                spar.event_generate("<B1-Motion>", x=spar.winfo_width()//2, y=4)
+                self.assertEqual(k.spelare.speltid()[0], 0)
+                spar.event_generate("<ButtonRelease-1>", x=spar.winfo_width()//2, y=4)
+                self.assertAlmostEqual(k.spelare.speltid()[0], 30000, delta=1200)
+                self.assertEqual(k.spelare.lage, "paus")
+                k.spelare.stoppa()
                 k.stang_meny(m)

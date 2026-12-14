@@ -8,6 +8,8 @@ The interface is in Swedish. This is an independent community project.
 
 - Hover over the arrow to pick a Windows Terminal tab, or click it to cycle through sources.
 - Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2×.
+- Right-click Play to see elapsed time. Once the full recording is ready, click or drag the timeline to seek without changing the pause state.
+- Switch Claude tabs and press Play to continue the same answer. The player remembers your position for this session. A new answer starts at the beginning.
 - Enable prefetch per source or turn on autoplay for the selected source.
 - Select text in Edge or Chrome and choose **Läs markering**. Return to the previous source to resume paused audio.
 
@@ -98,6 +100,7 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | --- | --- |
 | Space | Play or pause |
 | ← / → | Back or forward ten seconds |
+| Home | Return to the start of the current recording |
 | − / + | Change speed |
 | ↓, ↑, Enter | Open the source list, navigate and select |
 | Delete | Remove the focused browser selection in the source list |

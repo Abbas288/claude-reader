@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from provstod import gui, stage
 h = gui["las_upp"]
 t = gui["terminal"]
+riktig_starta = gui["Spelare"].starta
 
 
 class Flikbild:
@@ -264,6 +265,17 @@ class Autoplay(Kontrollprov):
 
 
 class Paus(Kontrollprov):
+    def test_byta_till_annan_claudeflik_och_fortsatta(self):
+        sp = self.k.spelare
+        sp._bestallning = self.k.las_ljudbegaran(self.annan, self.k.kallorna[self.annan])
+        sp._position = 14300
+        self.k.byt_kalla(self.demo)
+        self.k.byt_kalla(self.annan)
+        self.assertIn("0:14", self.k.tipstext("spela"))
+        with patch.object(sp, "_starta_motor"), patch.object(sp, "starta", riktig_starta.__get__(sp)):
+            self.k.spela_pausa()
+        self.assertEqual(sp.speltid()[0], 14300)
+
     def setUp(self):
         super().setUp()
         self.starta_kontroll(self.flikar)
