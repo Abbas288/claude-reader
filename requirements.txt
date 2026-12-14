@@ -1,0 +1,4 @@
+# Development and runtime dependencies for Windows x64, Python 3.13
+edge-tts==7.4.2
+aiohttp==3.14.5
+pyinstaller==6.22.3
