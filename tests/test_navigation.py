@@ -4,6 +4,13 @@ from unittest.mock import patch
 from pathlib import Path
 from test_support import gui
 
+
+async def wait_for_playback(condition):
+    async with asyncio.timeout(3):
+        while not condition():
+            await asyncio.sleep(.005)
+
+
 class Navigation(unittest.IsolatedAsyncioTestCase):
     async def test_new_response_and_restart_begin_at_zero(self):
         sp = gui["Player"]()
@@ -57,17 +64,17 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             sp._playlist = playlist
             job = asyncio.create_task(sp._run_playback(0, gui["AudioRequest"]("A", 1, "Sample"), finished, {}, None))
             try:
-                await asyncio.sleep(.08)
+                await wait_for_playback(lambda: any(c.startswith("open ") for c in commands))
                 self.assertEqual(sp.playback_time(), (0, None))
                 finished.set_result(combined)
-                await asyncio.sleep(.08)
+                await wait_for_playback(lambda: sp.playback_time()[1] is not None)
                 self.assertEqual(sp.playback_time(), (0, 24000))
                 sp.seek_to(18500)
-                await asyncio.sleep(.12)
+                await wait_for_playback(lambda: "seek reader0_2 to 2500" in commands)
                 self.assertIn("seek reader0_2 to 2500", commands)
                 self.assertEqual(sp.playback_time(), (18500, 24000))
                 sp.seek_to(3000)
-                await asyncio.sleep(.12)
+                await wait_for_playback(lambda: "seek reader0_0 to 3000" in commands)
                 self.assertIn("seek reader0_0 to 3000", commands)
                 self.assertFalse(any(c.startswith("open ") and c.endswith("reader0_1") for c in commands))
                 self.assertFalse(any(c.startswith("play ") for c in commands))
@@ -105,11 +112,11 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             return ""
         with patch.object(gui["reader_hook"],"mci",mci):
             job=asyncio.create_task(sp._play_clip(0,Path("1.mp3"),0,None))
-            await asyncio.sleep(.08)
+            await wait_for_playback(lambda: "seek reader0_0 to 10000" in commands)
             self.assertIn("seek reader0_0 to 10000",commands)
             self.assertFalse(any(c.startswith("play ") for c in commands))
             sp.toggle_pause()
-            await asyncio.sleep(.08)
+            await wait_for_playback(lambda: "play reader0_0" in commands)
             sp.stop()
             await job
             self.assertIn("set reader0_0 speed 1500",commands)
