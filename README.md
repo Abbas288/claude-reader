@@ -16,7 +16,9 @@ The interface, source code and developer documentation are in English. Speech ru
 
 ## Privacy and voices
 
-Piper runs locally with NST for Swedish and Lessac for US English. If local synthesis fails for a Claude response, including when its model is missing, the app sends the failed clip and remaining clips to Microsoft through edge-tts (Sofie for Swedish, Jenny for English). This also applies to background prefetch and autoplay. For browser selections, Microsoft fallback is **off by default** and can be enabled in the extension settings.
+Piper runs locally with NST for Swedish and Lessac for US English. The player can keep one local voice loaded for 30 seconds after a Claude response to speed up the next one. Browser selections use separate processes that close after synthesis.
+
+If local synthesis fails for a Claude response, including when its model is missing, the app sends the failed clip and remaining clips to Microsoft through edge-tts (Sofie for Swedish, Jenny for English). This also applies to background prefetch and autoplay. For browser selections, Microsoft fallback is **off by default** and can be enabled in the extension settings.
 
 The Claude Code Stop hook reads the latest answer and may read the session transcript locally. It writes plain text under `%USERPROFILE%\Desktop\Claude Reader`. The app stores preferences, logs and tab associations under `%USERPROFILE%\.claude\hooks`. Prefetched audio and the temporary browser queue live under `%LOCALAPPDATA%\Claude Reader`. The browser extension passes the selection and page title through a Windows Native Messaging host. The widget removes a queued file when it receives it.
 

@@ -368,15 +368,61 @@ class PiperSession:
             wav.unlink(missing_ok=True)
 
 
+class VoiceStandby:
+    """Keep at most one healthy local voice on the player's event loop."""
+
+    def __init__(self, seconds=30):
+        self.seconds = seconds
+        self._idle = self._timer = None
+
+    def _take(self):
+        session, self._idle = self._idle, None
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        return session
+
+    async def acquire(self, language):
+        session = self._take()
+        if session is not None:
+            if session.model == MODELS[language] and session.process.returncode is None:
+                session.allow_edge = True
+                return session
+            await session.close()
+        return PiperSession(language)
+
+    def store(self, session):
+        if (self._idle is not None or session.fallback or session.process is None
+                or session.process.returncode is not None):
+            return False
+        self._idle = session
+        self._timer = asyncio.create_task(self._expire())
+        return True
+
+    async def _expire(self):
+        await asyncio.sleep(self.seconds)
+        self._timer = None
+        await self.close()
+
+    async def close(self):
+        session = self._take()
+        if session is not None:
+            await session.close()
+
+
 @asynccontextmanager
-async def voice_session(language="sv"):
-    session = PiperSession(language)
+async def voice_session(language="sv", standby=None):
+    session = await standby.acquire(language) if standby is not None else PiperSession(language)
     token = _voice_session.set(session)
+    stored = False
     try:
         yield session
+        # A cancelled synthesis can leave a stale line on Piper's stdout.
+        stored = standby is not None and standby.store(session)
     finally:
         _voice_session.reset(token)
-        await session.close()
+        if not stored:
+            await session.close()
 
 
 class TransientSpeechError(Exception):

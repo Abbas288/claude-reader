@@ -181,6 +181,7 @@ class Player:
 
     def __init__(self, *, web=False):
         self._disk_cache = not web
+        self._standby = None if web else reader_hook.VoiceStandby()
         self.alias_prefix = f"webreader{id(self)}x" if web else "reader"
         self._lock = threading.RLock()
         self._jump_ms = 0
@@ -503,6 +504,8 @@ class Player:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if self._standby is not None:
+                await self._standby.close()
             with self._lock:
                 self._wakeup = None
 
@@ -534,7 +537,7 @@ class Player:
             if not chunks:
                 raise ValueError("No text to read")
             parts = []
-            async with reader_hook.voice_session(language) as voice:
+            async with reader_hook.voice_session(language, self._standby) as voice:
                 voice.allow_edge = not source.startswith('web-local:')
                 for index, bit in enumerate(chunks):
                     parts.append(await build_chunk(index, bit))
