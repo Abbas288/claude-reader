@@ -292,12 +292,15 @@ class Player:
                 self._target_ms = max(0, min(ms, self._duration - 1) if self._duration else ms)
                 self._jump_ms = 0
 
+    def _remember_position(self):
+        response = self._request
+        timestamp, duration = self.playback_time()
+        if response and timestamp and (not duration or timestamp < duration):
+            self._bookmarks[response.source] = (response.modified_at, AudioCache._hash(response.text), timestamp)
+
     def leave_source(self):
         with self._lock:
-            response = self._request
-            timestamp, duration = self.playback_time()
-            if response and timestamp and (not duration or timestamp < duration):
-                self._bookmarks[response.source] = (response.modified_at, AudioCache._hash(response.text), timestamp)
+            self._remember_position()
             self.stop()
 
     def forget_position(self, source):
@@ -636,6 +639,9 @@ class Player:
                     else:
                         index += 1
                         start = 0
+                        with self._lock:
+                            if self._gen == gen:
+                                self._position = boundaries[index]
                 except RuntimeError as error:
                     if "open" in str(error):
                         self._invalid_audio.add(request.audio_key)
@@ -653,6 +659,8 @@ class Player:
             await playlist.aclose()
             with self._lock:
                 if self._gen == gen:
+                    if state == "error":
+                        self._remember_position()
                     self._request = None
                     self._position = self._jump_ms = 0
                     self._target_ms = self._duration = None

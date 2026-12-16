@@ -10,6 +10,23 @@ from audio_fakes import FakeAudio, gui, hook, wait_until
 
 
 class Playlist(unittest.IsolatedAsyncioTestCase):
+    async def test_retry_resumes_at_the_last_finished_clip(self):
+        player = gui["Player"]()
+        request = gui["AudioRequest"]("A", 8, "Two paragraphs.")
+        result = asyncio.get_running_loop().create_future()
+        result.set_exception(RuntimeError("Second clip failed"))
+        with patch.object(player, "_start_engine"), patch.object(hook, "log"), patch.dict(
+                gui, mp3_duration=lambda _: 8000), patch.object(player, "_play_clip", return_value=True):
+            player.start_playback(request.text, "A", 8)
+            await player._run_playback(player._gen, request, result, {0: ["first"]}, asyncio.Event())
+            self.assertEqual(player.state, "error")
+            self.assertEqual(player.saved_position("A", 8), 8000)
+            player.start_playback(request.text, "A", 8)
+            self.assertEqual(player.playback_time()[0], 8000)
+            player.leave_source()
+            player.start_playback("New response.", "A", 9)
+            self.assertEqual(player.playback_time()[0], 0)
+
     async def test_ready_clips_survive_later_failure(self):
         for already_failed in (False, True):
             with self.subTest(already_failed=already_failed):
