@@ -2193,11 +2193,15 @@ class Controller:
 
         def find_source(e):
             nonlocal prefix, typed_at
-            if not e.char or not e.char.isprintable() or e.char.isspace() or e.state & 0x20004:
+            if not e.char or not e.char.isprintable() or e.state & 0x20004:
                 return
             now = time.monotonic()
             char = e.char.casefold()
-            prefix = (prefix if now-typed_at < .9 else "") + char
+            if now-typed_at >= .9:
+                prefix = ""
+            if not prefix and char.isspace():
+                return  # Keep Space available for normal button activation.
+            prefix += char
             typed_at = now
             for query in (prefix, char):
                 match = next((key for key, name in listed if name.casefold().startswith(query)), None)

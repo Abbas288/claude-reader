@@ -209,6 +209,13 @@ class SourceSelection(ControllerTest):
                 bindings[current, "<KeyPress>"](SimpleNamespace(char=char, state=0))
                 current = focus.call_args.args[0]
             self.assertIs(current, self.button("Report 00"))
+            for char in " 15":
+                result = bindings[current, "<KeyPress>"](SimpleNamespace(char=char, state=0))
+                self.assertEqual(result, "break")
+                current = focus.call_args.args[0]
+            self.assertIs(current, self.button("Report 15"))
+            with patch.object(gui["time"], "monotonic", return_value=1e12):
+                self.assertIsNone(bindings[current, "<KeyPress>"](SimpleNamespace(char=" ", state=0)))
             self.assertEqual(k.selected, self.other)
             k.player.start_playback.assert_not_called()
 
