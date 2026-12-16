@@ -68,9 +68,9 @@ Start-Process (Join-Path $app 'Claude-reader.exe')
 
 ### Updating an existing installation
 
-Close the player and back up the existing app and hook files. Replace the player executable, including any desktop copy. When updating from 1.3 to 1.4, this is the only step. The voices, browser extension and Claude hook are unchanged.
+Close the player and back up the existing app and hook files. Replace the player executable, including any desktop copy. For 1.5, copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
 
-For versions before 1.3, place both Lessac files beside your existing NST model. Copy both speech rule files with the updated hook. Old text files may already contain expanded Swedish abbreviations. New responses are formatted for speech when the player chooses a voice.
+For versions before 1.3, place both Lessac files beside your existing NST model. Old text files may already contain expanded Swedish abbreviations. New responses are formatted for speech when the player chooses a voice.
 
 When upgrading from version 1.1 or earlier, keep the original app directory under `%LOCALAPPDATA%\Claude-uppläsning`. Copy the hook files listed above. Update the Stop hook and any stop shortcut to use `reader_hook.py`. Run the browser installer again and reload the extension in your browser.
 
