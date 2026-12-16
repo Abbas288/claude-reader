@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -280,33 +279,31 @@ def speech_text(text, language="auto"):
 
 
 def split_text(text, max_length=MAX_CHUNK_LENGTH):
-    """Pack sentences across paragraph boundaries while preserving punctuation."""
+    """Grow clips as the playback buffer fills, favoring natural breaks."""
+    if max_length < 1:
+        raise ValueError("Clip length must be positive")
+    text = " ".join(text.split())
     chunks = []
-    current = ""
-    for sentence in re.split(r"(?<=[.!?])\s+", " ".join(text.split())):
-        initial_limit = min(180, max_length)
-        if not chunks and not current and len(sentence) > initial_limit and initial_limit > 0:
-            split_at = sentence.rfind(" ", 0, initial_limit + 1)
-            if split_at < 1:
-                split_at = initial_limit
-            chunks.append(sentence[:split_at])
-            sentence = sentence[split_at:].lstrip()
-        for fragment in textwrap.wrap(sentence, max_length, break_on_hyphens=False):
-            limit = max_length if chunks else min(180, max_length)
-            if current and len(current) + 1 + len(fragment) > limit:
-                chunks.append(current)
-                current = ""
-            current = f"{current} {fragment}" if current else fragment
-    if current:
-        chunks.append(current)
-    # Keep the second clip short so it can finish rendering while the first plays.
-    if len(chunks) >= 2 and len(chunks[1]) > 420:
-        second = chunks[1]
-        spaces = list(re.finditer(r"(?<=[.!?]) ", second[:421]))
-        split_at = spaces[-1].start() if spaces else second.rfind(" ", 0, 421)
-        if split_at < 1:
-            split_at = 420
-        chunks[1:2] = [second[:split_at], second[split_at:].lstrip()]
+    start = 0
+    while start < len(text):
+        limit = min(180 + start, max_length)
+        if len(text) - start <= limit:
+            chunks.append(text[start:])
+            break
+        window = text[start:start + limit + 1]
+        # A tiny introductory sentence cannot cover synthesis of the next clip.
+        for pattern in (r'[.!?]["”’)]* ', r'[,;:–—] '):
+            cut = max((m.end() - 1 for m in re.finditer(pattern, window)), default=0)
+            if cut >= limit / 2:
+                break
+        else:
+            cut = window.rfind(" ")
+            if cut <= 0:
+                cut = limit
+        chunks.append(window[:cut])
+        start += cut
+        if text[start] == " ":
+            start += 1
     return chunks
 
 
