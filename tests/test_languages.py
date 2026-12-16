@@ -11,6 +11,19 @@ AudioRequest = gui["AudioRequest"]
 
 
 class Languages(unittest.TestCase):
+    def test_closing_quotes_do_not_add_a_second_sentence_break(self):
+        samples = [
+            ("sv", "Hon sa ”Hej!”"),
+            ("sv", "Vänta…"),
+            ("en", 'He said “Yes.”'),
+            ("en", 'This is it (really?)'),
+        ]
+        for language, phrase in samples:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(hook.prepare_response(phrase, language), phrase)
+        self.assertEqual(hook.speech_text("Vänta…", "sv"), "Vänta...")
+        self.assertEqual(hook.prepare_response('The word “hello”', "en"), 'The word “hello”.')
+
     def test_auto_uses_prose_instead_of_code(self):
         examples = [
             ("Hello world!", "en"),

@@ -248,7 +248,7 @@ def prepare_response(text, language):
     rows = []
     for row in text.splitlines():                          # Treat each line as a complete sentence.
         row = row.strip()
-        if row and row[-1] not in ".!?:;,":
+        if row and not row.rstrip("\"'”’»)]}").endswith((".", "!", "?", "…", ":", ";", ",")):
             row += "."
         rows.append(row)
     text = "\n".join(rows)
@@ -294,7 +294,7 @@ def split_text(text, max_length=MAX_CHUNK_LENGTH):
             break
         window = text[start:start + limit + 1]
         # A tiny introductory sentence cannot cover synthesis of the next clip.
-        for pattern in (r'[.!?]["”’)]* ', r'[,;:–—] '):
+        for pattern in (r"""[.!?…]["'”’»)\]}]* """, r'[,;:–—] '):
             cut = max((m.end() - 1 for m in re.finditer(pattern, window)), default=0)
             if cut >= limit / 2:
                 break
