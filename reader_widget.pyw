@@ -130,6 +130,7 @@ class SynthesisSlots:
         self._available = count
         self._reserve = int(count > 1)
         self._queue = []
+        self._running = set()
 
     @asynccontextmanager
     async def slot(self, key):
@@ -144,8 +145,15 @@ class SynthesisSlots:
             if entry in self._queue:
                 self._queue.remove(entry)
             elif ticket.done() and not ticket.cancelled():
+                self._running.discard(key)
                 self._available += 1
             self.allocate()
+
+    def should_yield(self):
+        # A previous Play job may now occupy the last slot as a prefetch.
+        active = self._active_key()
+        return (not self._available and active not in self._running and
+                (self._reserve or any(key == active for key, _ in self._queue)))
 
     def allocate(self):
         while self._available and self._queue:
@@ -155,9 +163,10 @@ class SynthesisSlots:
                 if self._available <= self._reserve:
                     return
                 i = 0
-            _, ticket = self._queue.pop(i)
+            key, ticket = self._queue.pop(i)
             if not ticket.cancelled():
                 self._available -= 1
+                self._running.add(key)
                 ticket.set_result(None)
 
 SPEEDS = (0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
@@ -513,22 +522,21 @@ class Player:
         buffered_ms = 0
         async def build_chunk(index, chunk_text):
             nonlocal buffered_ms
-            async with slots.slot(key):
-                with self._lock:
-                    background = self._prefetch.get(source)
-                    if self._closed or (key != self._selected_audio_key() and
-                                        (background is None or key != background.audio_key)):
-                        raise asyncio.CancelledError
-                files = await self._synthesize(chunk_text, folder / f"chunk-{index}.mp3")
-                clips[index] = files
-                buffered_ms += sum(map(mp3_duration, files))
-                with self._lock:
-                    if key == self._selected_audio_key():
-                        self._buffered_ms = buffered_ms
-                    if index == 0 and key in self._prefetch_states:
-                        self._prefetch_states[key] = "playable"
-                ready.set()
-                return files
+            with self._lock:
+                background = self._prefetch.get(source)
+                if self._closed or (key != self._selected_audio_key() and
+                                    (background is None or key != background.audio_key)):
+                    raise asyncio.CancelledError
+            files = await self._synthesize(chunk_text, folder / f"chunk-{index}.mp3")
+            clips[index] = files
+            buffered_ms += sum(map(mp3_duration, files))
+            with self._lock:
+                if key == self._selected_audio_key():
+                    self._buffered_ms = buffered_ms
+                if index == 0 and key in self._prefetch_states:
+                    self._prefetch_states[key] = "playable"
+            ready.set()
+            return files
 
         source, text, language = key
         audio = folder / "response.mp3"
@@ -537,10 +545,17 @@ class Player:
             if not chunks:
                 raise ValueError("No text to read")
             parts = []
-            async with reader_hook.voice_session(language, self._standby) as voice:
-                voice.allow_edge = not source.startswith('web-local:')
-                for index, bit in enumerate(chunks):
-                    parts.append(await build_chunk(index, bit))
+            fallback = False
+            while len(parts) < len(chunks):
+                async with slots.slot(key), reader_hook.voice_session(language, self._standby) as voice:
+                    voice.allow_edge = not source.startswith('web-local:')
+                    voice.fallback = fallback
+                    while len(parts) < len(chunks):
+                        index = len(parts)
+                        parts.append(await build_chunk(index, chunks[index]))
+                        if slots.should_yield():
+                            fallback = voice.fallback
+                            break
             temporary = audio.with_suffix(".tmp")
             with temporary.open("wb") as output:
                 for chunk_clips in parts:

@@ -10,6 +10,64 @@ h = gui["reader_hook"]
 
 
 class WarmVoices(unittest.IsolatedAsyncioTestCase):
+    async def test_prefetch_bounds_live_voices_and_yields_to_play(self):
+        player = gui["Player"]()
+        slots = gui["SynthesisSlots"](player._selected_audio_key)
+        requests = {str(i): gui["AudioRequest"](str(i), 1, f"clip{i} end{i}") for i in range(8)}
+        player._prefetch = requests
+        processes, order = [], []
+        peak = 0
+        first = asyncio.Event()
+        promoted = asyncio.Event()
+        release = asyncio.Event()
+        background = asyncio.Event()
+
+        async def write(session, text, file):
+            nonlocal peak
+            if session.process is None:
+                session.process = Mock(returncode=None, wait=AsyncMock())
+                processes.append(session.process)
+            peak = max(peak, sum(not p.kill.called for p in processes))
+            order.append(text)
+            if len(order) == 2:
+                first.set()
+            if text == "clip6":
+                promoted.set()
+            await (background if text in ("clip0", "clip1") else release).wait()
+            await asyncio.sleep(0)
+            file.write_bytes(b"sample")
+
+        with tempfile.TemporaryDirectory() as root, patch.object(h, "split_text", str.split), patch.object(
+                h.PiperSession, "write_clip", write):
+            tasks = []
+            for key, request in requests.items():
+                folder = Path(root) / key
+                folder.mkdir()
+                tasks.append(asyncio.create_task(player._build_audio(
+                    request.audio_key, folder, slots, {}, asyncio.Event())))
+            try:
+                await asyncio.wait_for(first.wait(), 2)
+                self.assertEqual(order, ["clip0", "clip1"])
+                player._request = requests["7"]
+                slots.allocate()
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                self.assertEqual(order[-1], "clip7")
+                player._request = requests["6"]
+                slots.allocate()
+                release.set()
+                await asyncio.wait_for(promoted.wait(), 2)
+                self.assertEqual(order[3], "clip6")
+                background.set()
+                await asyncio.wait_for(asyncio.gather(*tasks), 4)
+                self.assertEqual(len(order), 16)
+                self.assertLessEqual(peak, 3)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await player._standby.close()
+
     async def test_reuse_is_exclusive_and_expires(self):
         standby = h.VoiceStandby(seconds=.05)
         self.addAsyncCleanup(standby.close)
