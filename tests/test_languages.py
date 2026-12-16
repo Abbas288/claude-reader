@@ -11,6 +11,19 @@ AudioRequest = gui["AudioRequest"]
 
 
 class Languages(unittest.TestCase):
+    def test_abbreviations_preserve_real_sentence_boundaries(self):
+        examples = [
+            ("sv", "Äpplen, päron osv. Nästa ämne.", "Äpplen, päron och så vidare. Nästa ämne."),
+            ("sv", "Böcker m.m. Öppna sidan.", "Böcker med mera. Öppna sidan."),
+            ("en", "Books, etc. Next chapter.", "Books, and so on. Next chapter."),
+            ("sv", "Läs t.ex.\nSverige.", "Läs till exempel\nSverige."),
+            ("en", "Read e.g.\nSweden.", "Read for example\nSweden."),
+            ("en", "Use paper etc. when needed.", "Use paper and so on when needed."),
+        ]
+        for language, text, expected in examples:
+            with self.subTest(text=text):
+                self.assertEqual(hook.spoken_words(text, language), expected)
+
     def test_closing_quotes_do_not_add_a_second_sentence_break(self):
         samples = [
             ("sv", "Hon sa ”Hej!”"),

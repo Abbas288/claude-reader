@@ -265,8 +265,16 @@ def spoken_words(text, language):
     for short, word in rules["pages"].items():
         text = re.sub(r"\b" + re.escape(short) + r"\s*(?=\d)", word + " ", text)
     def expand(match):
-        phrase = rules["abbreviations"][match[0].casefold()]
-        return phrase + "." if match.end() == len(text) or text[match.end()] == "\n" else phrase
+        short = match[0].casefold()
+        phrase = rules["abbreviations"][short]
+        end = match.end()
+        if end == len(text):
+            return phrase + "."
+        if short in rules["terminal_abbreviations"]:
+            following = re.compile(r"\s+(\S|$)").match(text, end)
+            if following and (not following[1] or following[1].isupper() or text[end] == "\n"):
+                return phrase + "."
+        return phrase
 
     text = ABBREVIATIONS[language].sub(expand, text)
     for symbol, word in rules["symbols"].items():

@@ -6,6 +6,7 @@
     "approx.": "approximately",
     "vs.": "versus"
   },
+  "terminal_abbreviations": ["etc."],
   "inline_command": "the command in the text",
   "code_block": "The code example is in the text.",
   "times": "times",
