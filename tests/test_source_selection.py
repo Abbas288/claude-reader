@@ -125,6 +125,18 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_removed_selection_stays_out_of_preferences_after_late_events(self):
+        k = self.k
+        key = gui["CLIPBOARD_KEY"]
+        k.read_selection(key, "Clipboard", "Sample.")
+        k.player.listened.put((key, 1))
+        k.read_selection("web-local:other", "Other page", "Another sample.")
+        k.remove_web_source(key)
+        k.drain_listened()
+        self.assertNotIn(key, k.listened)
+        k.save()
+        self.assertNotIn(key, self.state.read_text("utf-8"))
+
     def test_paste_is_explicit_local_replaceable_and_never_saved(self):
         k = self.k
         with patch.object(k.root, "clipboard_get", return_value="First private paragraph.") as read:

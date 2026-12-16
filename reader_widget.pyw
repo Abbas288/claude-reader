@@ -44,6 +44,7 @@ if getattr(sys, "frozen", False):
 PREFERENCES = APP_DIR / "reader_preferences.json"
 SELECTION_LIMIT = 200_000
 CLIPBOARD_KEY = "web-local:clipboard"
+TEMPORARY_PREFIXES = ("web-local:", "web-sofie:")
 
 
 @dataclass(frozen=True)
@@ -340,7 +341,7 @@ class Player:
             return
         with self._lock:
             for key, entry in list(data.items())[-16:]:
-                if key.startswith(("web-local:", "web-sofie:")) or not isinstance(entry, list) or len(entry) != 3:
+                if key.startswith(TEMPORARY_PREFIXES) or not isinstance(entry, list) or len(entry) != 3:
                     continue
                 stamp, digest, ms = entry
                 if (type(stamp) in (int, float) and 0 < stamp < 1e12
@@ -1113,7 +1114,7 @@ class Controller:
                              if lang in ("sv", "en")} if isinstance(languages, dict) else {}
         listened = data.get("listened")
         data["listened"] = {k: v for k, v in listened.items() if isinstance(v, (int, float))} if isinstance(listened, dict) else {}
-        if not isinstance(data.get("selected"), str) or data["selected"].startswith(("web-local:", "web-sofie:")):
+        if not isinstance(data.get("selected"), str) or data["selected"].startswith(TEMPORARY_PREFIXES):
             data["selected"] = None
         return data
 
@@ -1124,7 +1125,8 @@ class Controller:
                 "bookmarks": self._claude_player.export_positions(),
                 "remaining": self.show_remaining,
                 "languages": {key: lang for key, lang in self.languages.items() if key not in self._web_sources},
-                "listened": {n:t for n,t in self.listened.items() if n not in self._web_sources}, "compact": self.compact,
+                "listened": {n:t for n,t in self.listened.items() if not n.startswith(TEMPORARY_PREFIXES)},
+                "compact": self.compact,
                 "prefetch_sources": sorted(self.prefetch_sources - self._web_sources.keys()), "autoplay": self.autoplay, "speed": self.player.speed}
         if self._pending_migration:
             data.pop("prefetch_sources")
@@ -1481,6 +1483,8 @@ class Controller:
         updated = False
         while not self.player.listened.empty():
             name, timestamp = self.player.listened.get_nowait()
+            if name.startswith(TEMPORARY_PREFIXES) and name not in self._web_sources:
+                continue
             if timestamp > self.listened.get(name, 0):
                 self.listened[name] = timestamp
                 updated = True
