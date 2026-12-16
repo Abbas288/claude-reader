@@ -10,6 +10,23 @@ from audio_fakes import FakeAudio, gui, hook, wait_until
 
 
 class Playlist(unittest.IsolatedAsyncioTestCase):
+    async def test_poll_more_precisely_only_near_the_end(self):
+        for position, speed, fast in ((2000, 1, False), (9950, 1, True), (9700, 2, True)):
+            with self.subTest(position=position, speed=speed):
+                player = gui["Player"]()
+                player.set_speed(speed)
+                modes = iter(("playing", "stopped"))
+                def mci(command):
+                    if command.endswith(" mode"): return next(modes)
+                    if command.endswith(" position"): return str(position)
+                    return ""
+
+                with patch.object(hook, "mci", mci), patch.dict(gui, mp3_duration=lambda _: 10000), patch(
+                        "asyncio.sleep") as sleep:
+                    await player._play_clip(0, Path("clip.mp3"), 0, 1)
+                    delay = sleep.await_args.args[0]
+                    self.assertTrue(0 < delay <= .01 if fast else delay >= .05)
+
     async def test_preopen_the_tail_but_never_overlap_speech(self):
         for cancel, reject in ((False, False), (True, False), (False, True)):
             with self.subTest(cancel=cancel, reject=reject):

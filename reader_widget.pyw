@@ -768,6 +768,8 @@ class Player:
         try:
             started = heard = False
             set_speed = 1.0
+            length = mp3_duration(mp3)
+            near_end = False
             deadline = 0
             next_sample = 0
             while True:
@@ -798,6 +800,7 @@ class Player:
                     reader_hook.mci(f"seek {alias} to {max(0, target)}")
                     start = 0
                     started = False
+                    near_end = False
                     next_sample = 0
                 if speed != set_speed:
                     reader_hook.mci(f"set {alias} speed {round(speed * 1000)}")
@@ -818,6 +821,7 @@ class Player:
                     except (RuntimeError, ValueError):
                         pass  # A missed position sample must not interrupt playback.
                     else:
+                        near_end = 0 < length and 0 <= length - position <= 250 * speed
                         with self._lock:
                             if self._gen == gen:
                                 self._position = base + position
@@ -850,7 +854,7 @@ class Player:
                     reader_hook.mci(f"resume {alias}")
                 if not heard and time.monotonic() > deadline:
                     raise RuntimeError(f"MCI did not start playback ({status})")
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.01 if near_end and not paused else 0.05)
         finally:
             reader_hook.mci(f"close {alias}")
 
