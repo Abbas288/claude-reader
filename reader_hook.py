@@ -307,7 +307,10 @@ def split_text(text, max_length=MAX_CHUNK_LENGTH):
                 if m.end() - 1 >= limit / 2]
         if len(window) <= extended:
             ends.append(len(window))
-        if ends:
+        if ends and not chunks:
+            # Start at the first full sentence after the minimum buffer.
+            cut = ends[0]
+        elif ends:
             cut = max((end for end in ends if end <= limit), default=ends[0])
         else:
             window = window[:limit + 1]

@@ -3,6 +3,18 @@ import reader_hook as hook
 
 
 class InitialClip(unittest.TestCase):
+    def test_long_answers_start_at_the_first_substantial_sentence_break(self):
+        examples = (
+            "På morgonen läser jag igenom dagens anteckningar. Sedan väljer jag en uppgift och sätter igång. När den är klar tar jag en kort promenad. Det ger mig tid att tänka. Vid sjön finns en liten brygga där jag brukar slå mig ner och se på båtarna som glider förbi.",
+            "Every morning I read through my notes for the day. Then I choose a task and get started. When the work is done, I go for a short walk. That gives me time to think. There is a small dock by the lake where I like to sit down and watch the boats go by.",
+        )
+        for paragraph in examples:
+            parts = hook.split_text(paragraph)
+            self.assertTrue(90 <= len(parts[0]) <= 140)
+            self.assertTrue(parts[0].endswith("."))
+            self.assertEqual(len(parts), 2)
+            self.assertEqual(" ".join(parts), paragraph)
+
     def test_keep_short_sentence_endings_with_their_sentence(self):
         examples = (
             "Under vår promenad genom den gamla stadsdelen berättade guiden om flera av de vackra husen som fortfarande står kvar längs den smala gatan där hennes familj bodde när hon var liten i början av sextiotalet.",
