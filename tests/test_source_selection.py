@@ -101,6 +101,22 @@ class SourceSelection(ControllerTest):
         self.assertTrue(k.menu.bind("<Escape>"))
         self.assertFalse(self.error)
 
+    def test_rename_keeps_focus_on_the_same_tab_and_column(self):
+        k = self.k
+        button = self.button("demo")
+        for column in (0, 1):
+            slot = button.grid_info()
+            focused = button.master.grid_slaves(row=slot["row"], column=column)[0]
+            name = f"Updated {column}"
+            self.tabs.tabs["200:1000"] = name
+            with patch.object(k.menu, "focus_displayof", return_value=focused), patch.object(
+                    tk.Misc, "focus_set", autospec=True) as focus:
+                k._refresh_menu(k.refresh_sources())
+            button = self.button(name)
+            expected = button.master.grid_slaves(row=button.grid_info()["row"], column=column)[0]
+            self.assertIs(focus.call_args.args[0], expected)
+            self.assertEqual(k.selected, self.other)
+
     def test_menu_language_is_per_source_and_persisted(self):
         k = self.k
         k.close_menu(k.menu)

@@ -2055,10 +2055,13 @@ class Controller:
             listed = new_sources
             follow_selection = follow_selection or self.selected != displayed_selection
             displayed_selection = self.selected
+            restored_focus = None
             if rebuild:
                 hide_menu_tip()
-                row_had_focus = menu.focus_displayof() in rows.winfo_children()
-                if row_had_focus:
+                focus = menu.focus_displayof()
+                focused_cell = next(((column, key) for column in (source_buttons, controls)
+                                     for key, button in column.items() if button is focus), None)
+                if focused_cell:
                     menu.focus_set()
                 for children in rows.winfo_children():
                     children.destroy()
@@ -2110,8 +2113,11 @@ class Controller:
                     scrollbar.grid(row=2, column=2, sticky="ns")
                 else:
                     scrollbar.grid_remove()
-                if row_had_focus:
-                    source_buttons.get(self.selected, menu).focus_set()
+                if focused_cell:
+                    column, key = focused_cell
+                    restored_focus = column.get(key) or source_buttons.get(self.selected)
+                    if restored_focus:
+                        restored_focus.focus_set()
             if rebuild or changed or follow_selection:
                 for key in source_buttons:
                     enabled = key in self.prefetch_sources
@@ -2128,7 +2134,9 @@ class Controller:
                     place_menu = True
             if place_menu:
                 self.place_popup(menu)
-            if (rebuild or follow_selection) and self.selected in source_buttons:
+            if restored_focus:
+                reveal_row(restored_focus)
+            elif (rebuild or follow_selection) and self.selected in source_buttons:
                 reveal_row(source_buttons[self.selected])
 
         def close_on_blur():
