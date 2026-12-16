@@ -1320,9 +1320,14 @@ class Controller:
                 button = "error"
         active = state in ("playing", "paused", "loading")
         can_play = self.has_response() or (own and active)
+        progress = None
+        if own and state in ("playing", "paused"):
+            elapsed, duration = self.player.playback_time()
+            if duration:
+                progress = round(100 * elapsed / duration)
         view = ViewState("" if self.compact else self._label[1], button, can_play,
                          active or self._pending_autoplay is not None, self.hover,
-                         self.press[-1] if self.press and not self.dragging else None)
+                         self.press[-1] if self.press and not self.dragging else None, progress)
         self.surface.show(view)
 
     def drain_listened(self):

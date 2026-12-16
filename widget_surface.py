@@ -34,6 +34,7 @@ class ViewState(NamedTuple):
     can_stop: bool
     hover: str | None
     pressed: str | None = None
+    progress: int | None = None
 
 
 def _function(dll, name, result_type, *arguments):
@@ -201,6 +202,23 @@ def _symbol_mask(kind, s, width, height, placement):
     return mask
 
 
+@lru_cache(maxsize=12)
+def _ring_mask(width, height, scale, center):
+    """Cache antialiasing and the clockwise position of each pixel from twelve o'clock."""
+    mask = []
+    radius = 9.3 * scale
+    reach = math.ceil(radius + scale)
+    for y in range(height):
+        for x in range(int(center) - reach, int(center) + reach + 1):
+            dx, dy = x + .5 - center, y + .5 - height / 2
+            distance = abs(math.hypot(dx, dy) - radius)
+            alpha = min(1, .5 + .66 * scale - distance)
+            if alpha > 0:
+                percent = math.atan2(dx, -dy) * 100 / math.tau % 100
+                mask.append(((y * width + x) * 4, alpha, percent))
+    return mask
+
+
 @lru_cache(maxsize=24)
 def _hover_mask(width, height, scale, left, right):
     r = min(9*scale, (right-left)/2)
@@ -297,6 +315,12 @@ class WidgetSurface:
         if self.layout == NORMAL:
             _paint_mask(bitmap, self._text_mask(view.name), shade("source", True))
         source_center, play_center, stop_center = self.layout.centers
+        if view.progress is not None:
+            ring = _ring_mask(self.width, self.height, self.scale, play_center * self.scale)
+            for i, alpha, position in ring:
+                tone = 230 if position < view.progress else 72
+                level = round(tone * alpha + bitmap[i] * (1 - alpha))
+                bitmap[i:i+3] = level, level, level
         if self.layout == NORMAL:
             source_center = self.layout.source_right-6.5
         symbols = [

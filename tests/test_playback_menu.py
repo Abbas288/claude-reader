@@ -3,6 +3,30 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from test_support import gui
+import widget_surface as surface
+
+
+class ProgressRing(unittest.TestCase):
+    def test_clockwise_progress_stays_around_play(self):
+        for layout in (surface.MINI, surface.NORMAL):
+            for scale in (1, 1.25, 1.75, 2):
+                width, height = round(layout.width * scale), round(surface.HEIGHT * scale)
+                center = layout.centers[1] * scale
+                mask = surface._ring_mask(width, height, scale, center)
+                self.assertTrue(mask)
+                for i, alpha, percent in mask:
+                    x = i // 4 % width + .5
+                    y = i // 4 // width + .5
+                    self.assertTrue(layout.source_right * scale < x < layout.play_right * scale)
+                    self.assertTrue(0 < y < height)
+                    self.assertTrue(0 < alpha <= 1)
+                    if percent < 25:
+                        self.assertGreaterEqual(x, center)
+                        self.assertLess(y, height / 2)
+                    if percent >= 75:
+                        self.assertLess(x, center)
+                        self.assertLessEqual(y, height / 2)
+
 
 class PlaybackMenu(unittest.TestCase):
     def test_right_click_play_opens_playback_menu(self):

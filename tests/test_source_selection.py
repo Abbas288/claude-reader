@@ -341,6 +341,19 @@ class Autoplay(ControllerTest):
 
 
 class Pause(ControllerTest):
+    def test_widget_shows_progress_without_resizing(self):
+        k = self.k
+        width = k.width
+        with patch.object(k.surface, "show") as show:
+            for position, length, expected in ((0, None, None), (6000, 24000, 25), (30000, 24000, 100)):
+                k.player._position, k.player._duration = position, length
+                k.redraw()
+                self.assertEqual(show.call_args.args[0].progress, expected)
+            k.player.stop()
+            k.redraw()
+            self.assertIsNone(show.call_args.args[0].progress)
+        self.assertEqual(k.width, width)
+
     def test_switch_claude_tabs_and_resume(self):
         sp = self.k.player
         sp._request = self.k.read_audio_request(self.other, self.k.sources[self.other])
