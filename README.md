@@ -1,6 +1,6 @@
 # Claude Reader
 
-A compact Windows player that reads Claude Code responses and selected browser text aloud in Swedish and English. The floating controls stay above other windows. Playback starts as soon as the first audio clip is ready.
+A compact Windows player that reads Claude Code responses, browser selections and copied text aloud in Swedish and English. The floating controls stay above other windows. Playback starts as soon as the first audio clip is ready.
 
 The interface, source code and developer documentation are in English. Speech rules live in `speech_sv.json` and `speech_en.json`. This is an independent community project.
 
@@ -71,7 +71,9 @@ Start-Process (Join-Path $app 'Claude-reader.exe')
 
 ### Updating an existing installation
 
-Close the player and back up the existing app and hook files. Replace the player executable, including any desktop copy. For 1.5, copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
+Close the player and back up the existing app and hook files. To upgrade from 1.5 to 1.6, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged.
+
+For versions before 1.5, also copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
 
 For versions before 1.3, place both Lessac files beside your existing NST model. Old text files may already contain expanded Swedish abbreviations. New responses are formatted for speech when the player chooses a voice.
 
