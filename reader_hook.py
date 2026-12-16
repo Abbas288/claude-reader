@@ -370,9 +370,24 @@ async def voice_session(language="sv"):
         await session.close()
 
 
+class TransientSpeechError(Exception):
+    """A temporary synthesis failure that can be retried."""
+
+
 async def edge_speech(text, mp3, voice):
     import edge_tts
-    await edge_tts.Communicate(text, voice, max_retries=0).save(str(mp3))
+    from aiohttp import ClientConnectionError, ClientResponseError
+    from edge_tts.exceptions import ConnectionClosedBeforeAudio, IncompleteAudio, NoAudioReceived, WebSocketError
+
+    try:
+        await edge_tts.Communicate(text, voice, max_retries=0).save(str(mp3))
+    except ClientResponseError as error:
+        if error.status != 429 and not 500 <= error.status < 600:
+            raise
+        raise TransientSpeechError(f"HTTP {error.status}") from error
+    except (ClientConnectionError, ConnectionClosedBeforeAudio, IncompleteAudio,
+            NoAudioReceived, WebSocketError) as error:
+        raise TransientSpeechError(type(error).__name__) from error
 
 
 async def synthesize(text, mp3):

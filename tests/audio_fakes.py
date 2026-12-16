@@ -35,8 +35,7 @@ class FakeAudio:
         try:
             await asyncio.sleep(.035 if len(text)%2 else .075)
             if self.network_error:
-                from edge_tts.exceptions import ConnectionClosedBeforeAudio
-                raise ConnectionClosedBeforeAudio("Simulated network failure")
+                raise hook.TransientSpeechError("Simulated network failure")
             file.write_bytes(text.encode("utf-8") + b"\0")
         finally:
             self.concurrent -= 1

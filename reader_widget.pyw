@@ -517,9 +517,6 @@ class Player:
             raise
 
     async def _synthesize(self, text, file, split_on_failure=True):
-        from aiohttp import ClientConnectionError, ClientResponseError
-        from edge_tts.exceptions import ConnectionClosedBeforeAudio, IncompleteAudio, NoAudioReceived, WebSocketError
-
         for attempt in range(3):
             try:
                 await asyncio.wait_for(reader_hook.synthesize(text, file), timeout=30 + len(text)/12)
@@ -528,19 +525,15 @@ class Player:
                 except FileNotFoundError:
                     size = 0
                 if size == 0:
-                    raise NoAudioReceived("Speech synthesis returned an empty audio file")
+                    raise reader_hook.TransientSpeechError("Empty audio")
                 return [file]
-            except ClientResponseError as error:
-                last_error = error
-                if not (error.status == 429 or 500 <= error.status < 600):
-                    raise
-            except (ClientConnectionError, ConnectionError, TimeoutError, ConnectionClosedBeforeAudio,
-                    IncompleteAudio, NoAudioReceived, WebSocketError) as error:
+            except (reader_hook.TransientSpeechError, ConnectionError, TimeoutError) as error:
                 last_error = error
             file.unlink(missing_ok=True)
             if attempt == 2:
                 if not split_on_failure or len(text) < 100:
-                    raise RuntimeError(f"Speech synthesis failed after three attempts ({type(last_error).__name__})") from last_error
+                    reason = str(last_error) if isinstance(last_error, reader_hook.TransientSpeechError) else type(last_error).__name__
+                    raise RuntimeError(f"Speech synthesis failed after three attempts ({reason})") from last_error
                 files = []
                 for i, chunk_text in enumerate(reader_hook.split_text(text, (len(text)+1)//2)):
                     chunk_file = file.with_name(f"{file.stem}_{i}.mp3")
