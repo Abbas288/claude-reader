@@ -1883,16 +1883,20 @@ class Controller:
         for column, (shape, heading) in enumerate((("window", "Window"), ("download", "Prefetch"))):
             header_icon = tk.Label(table, text=heading, image=icons[shape], compound="none", bg=bg,
                             bd=0, padx=spaces if column == 0 else 0, pady=icon_margin)
-            header_icon.grid(row=0, column=column, sticky="w" if column == 0 else "ew")
+            header_icon.grid(row=0, column=column, sticky="w" if column == 0 else "ew",
+                             padx=(spaces, 0) if column == 0 else 0)
             attach_menu_tip(header_icon, self.audio_status_text if heading == "Prefetch" else lambda: "Source")
         tk.Frame(table, bg="#272727", height=1).grid(row=1, column=0, columnspan=2, sticky="ew",
                                                      padx=icon_margin, pady=(0, icon_margin))
         surface = tk.Canvas(table, bg=bg, bd=0, highlightthickness=0, takefocus=False)
-        surface.grid(row=2, column=0, columnspan=2, sticky="w")
+        surface.grid(row=2, column=0, columnspan=2, sticky="ew")
+        table.columnconfigure(0, weight=1)
         scrollbar = tk.Scrollbar(table, orient="vertical", command=surface.yview)
         surface.configure(yscrollcommand=scrollbar.set)
         rows = tk.Frame(surface, bg=bg)
-        surface.create_window(0, 0, window=rows, anchor="nw")
+        row_window = surface.create_window(0, 0, window=rows, anchor="nw")
+        rows.columnconfigure(0, weight=1)
+        surface.bind("<Configure>", lambda e: surface.itemconfigure(row_window, width=e.width))
         source_buttons, controls = {}, {}
         listed = ()
         displayed_selection = None
@@ -2030,10 +2034,15 @@ class Controller:
                 self.close_menu(menu)
                 command()
             button = tk.Button(row, text=label, command=activate, bd=0, padx=2, pady=1,
-                              bg=selection if selected else bg, fg=fg, activebackground=pressed_color,
+                              bg=bg, fg=fg, activebackground=pressed_color, disabledforeground="#747474",
                               activeforeground=fg, highlightthickness=1, highlightbackground=bg,
                               highlightcolor="#8c8c8c", font=self.text_font, cursor="hand2")
-            button.grid(row=row_index, column=column, sticky="ew")
+            if label in icons:
+                button.configure(image=icons[label], compound="none")
+            elif selected:
+                button.configure(image=icons["selected"], compound="center", padx=0, pady=0,
+                                 fg=bg, activeforeground=bg, activebackground=bg)
+            button.grid(row=row_index, column=column, sticky="nsew")
             row.columnconfigure(column, weight=1)
             def enter(e):
                 button.invoke()
@@ -2043,25 +2052,33 @@ class Controller:
             return button
 
         if actions:
+            icons["selected"] = tk.PhotoImage(master=menu, data=menu_icon_data("pill", self.scale, fg),
+                                              format="png")
+            for name in ("Name", "Folder", "Corner", "Help", "Quit", "Restart"):
+                icons[name] = tk.PhotoImage(master=menu, data=menu_icon_data(name, self.scale*1.14, fg),
+                                            format="png")
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=2)
             transport = tk.Frame(frame, bg=bg)
             transport.pack(fill="x")
-            play = menu_button(transport, "↺", lambda: self.play_pause(from_start=True),
+            play = menu_button(transport, "Restart", lambda: self.play_pause(from_start=True),
                               "Restart latest response", 0)
-            if self.player.state in ("playing", "paused", "loading"):
-                for i, step in enumerate((-10, 10), 1):
-                    menu_button(transport, f"{step:+} s", lambda s=step: self.player.jump_by(s),
-                              "Back 10 seconds" if step < 0 else "Forward 10 seconds", i)
-            menu_button(transport, "Auto ✓" if self.autoplay else "Auto ○", self.toggle_autoplay,
-                      "Disable autoplay" if self.autoplay else "Enable autoplay", 3)
+            jumps = [menu_button(transport, label, lambda s=step: self.player.jump_by(s), tip, i)
+                     for i, (step, label, tip) in enumerate(((-10, "−10 s", "Back 10 seconds"),
+                                                           (10, "+10 s", "Forward 10 seconds")), 1)]
+            autoplay = menu_button(transport, "Autoplay", self.toggle_autoplay,
+                                   "Disable autoplay" if self.autoplay else "Enable autoplay", 3)
+            autoplay.configure(image=icons["on" if self.autoplay else "off"], compound="right", padx=icon_margin)
             speed_row = tk.Frame(frame, bg=bg)
             speed_row.pack(fill="x")
             for i, speed in enumerate(SPEEDS):
                 label = f"{speed:g}×"
                 menu_button(speed_row, label, lambda f=speed: self.choose_speed(f),
                           f"Playback speed {label}", i%3, i//3, speed == self.player.speed)
+                speed_row.columnconfigure(i % 3, uniform="speeds")
+                speed_row.rowconfigure(i // 3, uniform="speeds")
+            tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=icon_margin)
             tools = tk.Frame(frame, bg=bg)
-            tools.pack(fill="x")
+            tools.pack(fill="x", pady=icon_margin)
             if self.selected in self._web_sources:
                 current_web = self.selected
                 menu_button(tools, "Remove selection", lambda: self.remove_web_source(current_web),
@@ -2070,12 +2087,11 @@ class Controller:
                     ("Name", self.toggle_size, "Show source name" if self.compact else "Hide source name"),
                     ("Folder", self.open_folder, "Open text folder"),
                     ("Corner", self.move_to_corner, "Move widget to corner"),
-                    ("?", self.show_help, "Keyboard shortcuts · F1"),
-                    ("×", self.shutdown, "Quit widget"))):
-                menu_button(tools, label, command, tips, i)
-            prefetch = tk.Label(frame, bg=bg, fg="#c0c0c0", anchor="w", font=self.text_font)
-            prefetch.pack(fill="x")
-            attach_menu_tip(prefetch, self.audio_status_text)
+                    ("Help", self.show_help, "Keyboard shortcuts · F1"),
+                    ("Quit", self.shutdown, "Quit widget"))):
+                button = menu_button(tools, label, command, tips, i)
+                button.configure(pady=icon_margin)
+                tools.columnconfigure(i, uniform="tools", weight=1)
 
         def refresh_list(changed, follow_selection=False):
             nonlocal listed, displayed_selection, pending_update
@@ -2123,7 +2139,7 @@ class Controller:
                         f"{status_labels[self.prefetch_status(n)]} · Disable prefetch"
                         if n in self.prefetch_sources else "Enable prefetch"), focus_tip=True)
                     source_buttons[key].grid(row=i, column=0, sticky="nsew")
-                    controls[key].grid(row=i, column=1, padx=icon_margin, sticky="nsew")
+                    controls[key].grid(row=i, column=1, sticky="nsew")
                     for button in (source_buttons[key], controls[key]):
                         button.bind("<Enter>", lambda e, n=key: row_hover(n), add="+")
                         button.bind("<Leave>", lambda e: row_hover(None), add="+")
@@ -2156,16 +2172,13 @@ class Controller:
                     control.configure(text=status_labels[status], image=icons[status])
                 if rebuild or changed or follow_selection:
                     paint_row(key)
-            place_menu = rebuild
             if actions:
-                playback_state = "normal" if self.has_response() else "disabled"
-                if play.cget("state") != playback_state:
-                    play.configure(state=playback_state)
-                text = self.audio_status_text().replace("Prefetch · ", "↓ ").replace("Prefetch off", "↓ Off")
-                if prefetch.cget("text") != text:
-                    prefetch.configure(text=text)
-                    place_menu = True
-            if place_menu:
+                active = self.player.state in ("playing", "loading", "paused")
+                for button, enabled in ((play, self.has_response()), (jumps[0], active), (jumps[1], active)):
+                    if (str(button.cget("state")) == "disabled") == enabled:
+                        button.configure(state="normal" if enabled else "disabled",
+                                         cursor="hand2" if enabled else "arrow")
+            if rebuild:
                 self.place_popup(menu)
             if restored_focus:
                 reveal_row(restored_focus)

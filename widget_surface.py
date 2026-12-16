@@ -135,7 +135,28 @@ def _rounded_rect(x, y, half_width, half_height, radius):
     return math.hypot(max(0, dx), max(0, dy)) + min(0, max(dx, dy)) - radius
 
 
+def _stroke(x, y, *points):
+    return min(_line(x, y, *a, *b) for a, b in zip(points, points[1:])) - .62
+
+
 def _menu_shape(shape, x, y):
+    if shape == "Name":
+        return min(_line(x,y,-4,-4,4,-4), _line(x,y,0,-4,0,4), _line(x,y,-1.7,4,1.7,4)) - .68
+    if shape == "Folder":
+        return _stroke(x, y, (-5,4),(-5,-4),(-1.6,-4),(.1,-2.4),(5,-2.4),(5,4),(-5,4))
+    if shape == "Corner":
+        return min(_stroke(x,y,(-1,4.6),(4.6,4.6),(4.6,-1)),
+                   _stroke(x,y,(-2,1.6),(1.6,1.6),(1.6,-2)), _line(x,y,-4,-4,1.6,1.6)-.62)
+    if shape == "Help":
+        circle = abs(math.hypot(x, y)-5.25)-.55
+        hook = _stroke(x,y,(-1.5,-1.6),(-1,-2.45),(.6,-2.65),(1.5,-1.8),(1.4,-.7),(0,.3),(0,.8))
+        return min(circle, hook, math.hypot(x,y-2.6)-.75)
+    if shape == "Quit":
+        ring = max(abs(math.hypot(x, y-.7)-4.5)-.65, min(1.95-abs(x), -y))
+        return min(ring, _line(x,y,0,-5,0,.4)-.7)
+    if shape == "Restart":
+        arc = max(abs(math.hypot(x,y)-4.55)-.6, min(-x, -y))
+        return min(arc, _stroke(x,y,(1.55,-6.2),(-.45,-4.5),(1.55,-2.7)))
     if shape == "pill":
         return _rounded_rect(x, y, 22, 10, 10)
     if shape in ("play", "pause"):
