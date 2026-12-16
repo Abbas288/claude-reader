@@ -10,6 +10,27 @@ h = gui["reader_hook"]
 
 
 class WarmVoices(unittest.IsolatedAsyncioTestCase):
+    async def test_each_waiting_source_gets_a_first_clip_before_long_tails(self):
+        player = gui["Player"]()
+        slots = gui["SynthesisSlots"](player._selected_audio_key)
+        player._prefetch = {key: gui["AudioRequest"](key, 1, f"{key}1 {key}2 {key}3") for key in "ABCD"}
+        order = []
+
+        async def synthesize(text, path):
+            order.append(text)
+            await asyncio.sleep(0)
+            path.write_bytes(b"sample")
+
+        with tempfile.TemporaryDirectory() as root, patch.multiple(h, split_text=str.split, synthesize=synthesize):
+            jobs = []
+            for key, request in player._prefetch.items():
+                folder = Path(root) / key
+                folder.mkdir()
+                jobs.append(player._build_audio(request.audio_key, folder, slots, {}, asyncio.Event()))
+            await asyncio.gather(*jobs)
+        self.assertEqual(order[:4], ["A1", "B1", "C1", "D1"])
+        self.assertEqual(len(order), 12)
+
     async def test_prefetch_bounds_live_voices_and_yields_to_play(self):
         player = gui["Player"]()
         slots = gui["SynthesisSlots"](player._selected_audio_key)

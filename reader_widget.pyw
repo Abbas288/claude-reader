@@ -141,9 +141,9 @@ class SynthesisSlots:
         self._running = set()
 
     @asynccontextmanager
-    async def slot(self, key):
+    async def slot(self, key, *, first_clip=True):
         ticket = asyncio.get_running_loop().create_future()
-        entry = (key, ticket)
+        entry = (key, ticket, first_clip)
         self._queue.append(entry)
         self.allocate()
         try:
@@ -157,21 +157,26 @@ class SynthesisSlots:
                 self._available += 1
             self.allocate()
 
-    def should_yield(self):
-        # A previous Play job may now occupy the last slot as a prefetch.
+    def should_yield(self, key):
         active = self._active_key()
+        if key == active:
+            return False
+        # Give queued sources a playable first clip, then keep voices warm for long tails.
+        if any(first for _, _, first in self._queue):
+            return True
+        # A previous Play job may now occupy the last slot as a prefetch.
         return (not self._available and active not in self._running and
-                (self._reserve or any(key == active for key, _ in self._queue)))
+                (self._reserve or any(job == active for job, _, _ in self._queue)))
 
     def allocate(self):
         while self._available and self._queue:
             active = self._active_key()
-            i = next((i for i, (key, _) in enumerate(self._queue) if key == active), None)
+            i = next((i for i, (key, _, _) in enumerate(self._queue) if key == active), None)
             if i is None:
                 if self._available <= self._reserve:
                     return
                 i = 0
-            key, ticket = self._queue.pop(i)
+            key, ticket, _ = self._queue.pop(i)
             if not ticket.cancelled():
                 self._available -= 1
                 self._running.add(key)
@@ -578,13 +583,13 @@ class Player:
             parts = []
             fallback = False
             while len(parts) < len(chunks):
-                async with slots.slot(key), reader_hook.voice_session(language, self._standby) as voice:
+                async with slots.slot(key, first_clip=not parts), reader_hook.voice_session(language, self._standby) as voice:
                     voice.allow_edge = not source.startswith('web-local:')
                     voice.fallback = fallback
                     while len(parts) < len(chunks):
                         index = len(parts)
                         parts.append(await build_chunk(index, chunks[index]))
-                        if slots.should_yield():
+                        if slots.should_yield(key):
                             fallback = voice.fallback
                             break
             temporary = audio.with_suffix(".tmp")
