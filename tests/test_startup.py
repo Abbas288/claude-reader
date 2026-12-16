@@ -3,6 +3,12 @@ import reader_hook as hook
 
 
 class InitialClip(unittest.TestCase):
+    def test_short_final_sentence_does_not_require_an_extra_device(self):
+        for ending in ("Tack för idag.", "Thanks for today."):
+            text = "Word " * 34 + "done. " + ending
+            self.assertEqual(hook.split_text(text), [text])
+            self.assertTrue(all(len(part) <= 180 for part in hook.split_text(text, 180)))
+
     def test_long_answers_start_at_the_first_substantial_sentence_break(self):
         examples = (
             "På morgonen läser jag igenom dagens anteckningar. Sedan väljer jag en uppgift och sätter igång. När den är klar tar jag en kort promenad. Det ger mig tid att tänka. Vid sjön finns en liten brygga där jag brukar slå mig ner och se på båtarna som glider förbi.",

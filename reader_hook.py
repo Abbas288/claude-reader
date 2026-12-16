@@ -319,6 +319,8 @@ def split_text(text, max_length=MAX_CHUNK_LENGTH):
             cut = window.rfind(" ")
             if cut <= 0:
                 cut = limit
+        if len(text) - start <= extended and len(text) - start - cut <= 32:
+            cut = len(text) - start
         chunks.append(window[:cut])
         start += cut
         if start < len(text) and text[start] == " ":
