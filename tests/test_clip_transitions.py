@@ -10,6 +10,60 @@ from audio_fakes import FakeAudio, gui, hook, wait_until
 
 
 class Playlist(unittest.IsolatedAsyncioTestCase):
+    async def test_preopen_the_tail_but_never_overlap_speech(self):
+        for cancel, reject in ((False, False), (True, False), (False, True)):
+            with self.subTest(cancel=cancel, reject=reject):
+                player = gui["Player"]()
+                player._state = "loading"
+                request = gui["AudioRequest"]("A", 1, "Sample")
+                ready = asyncio.get_running_loop().create_future()
+                clips = {i: [f"part-{i}"] for i in range(3)}
+                events, opened = [], {}
+                active = None
+
+                def mci(command):
+                    nonlocal active
+                    verb, alias, *args = command.split()
+                    if verb == "open":
+                        name, alias = alias.strip('"'), args[-1]
+                        events.append(("open", name))
+                        if reject and active:
+                            raise RuntimeError("Driver permits one open file")
+                        opened[alias] = name
+                        if cancel and name == "full":
+                            player.stop()
+                    name = opened[alias]
+                    if verb == "play":
+                        events.append(("play", name))
+                        active = name
+                        if name == "part-0":
+                            ready.set_result("full")
+                    if verb == "status":
+                        if args[0] == "length":
+                            return "3000" if name == "full" else "1000"
+                        if args[0] == "position":
+                            return "0"
+                        answer = "playing" if events[-1] == ("play", name) else "stopped"
+                        events.append((answer, name))
+                        return answer
+                    if verb == "close":
+                        events.append(("close", name))
+                        del opened[alias]
+                        if name == active:
+                            active = None
+                    return ""
+
+                with patch.object(hook, "mci", mci), patch.object(hook, "log"), patch.dict(
+                        gui, mp3_duration=lambda f: 3000 if f == "full" else 1000):
+                    await asyncio.wait_for(player._run_playback(0, request, ready, clips, asyncio.Event()), 2)
+                self.assertFalse(opened)
+                self.assertLess(events.index(("open", "full")), events.index(("close", "part-0")))
+                if cancel:
+                    self.assertNotIn(("play", "full"), events)
+                else:
+                    self.assertLess(events.index(("close", "part-0")), events.index(("play", "full")))
+                    self.assertEqual(events.count(("play", "full")), 1)
+
     async def test_switch_to_finished_audio_once_without_replaying_the_intro(self):
         player = gui["Player"]()
         request = gui["AudioRequest"]("A", 8, "Four paragraphs.")

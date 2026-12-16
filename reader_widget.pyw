@@ -606,12 +606,41 @@ class Player:
         files = []
         boundaries = [0]
         index = start = 0
+        prepared = None
+
+        def discard_device(alias):
+            try:
+                reader_hook.mci(f"close {alias}")
+            except RuntimeError as error:
+                reader_hook.log(f"Could not release prepared audio: {error!r}")
+
         def on_ready(job):
-            if not job.cancelled() and job.exception() is None:
-                duration = mp3_duration(job.result())
-                with self._lock:
-                    if self._gen == gen:
-                        self._duration = duration or None
+            nonlocal prepared
+            if job.cancelled() or job.exception() is not None:
+                return
+            duration = mp3_duration(job.result())
+            with self._lock:
+                if self._gen != gen:
+                    return
+                self._duration = duration or None
+                if self.state != "playing":
+                    return
+            offset = boundaries[-1]
+            if not (index == len(files)-1 and 0 < offset < duration and len(clips) > len(files)):
+                return
+            # Opening and positioning are safe during playback. Play must wait
+            # until the previous device has stopped and closed.
+            alias = f"{self.alias_prefix}{gen}_tail"
+            try:
+                reader_hook.mci(f'open "{job.result()}" type mpegvideo alias {alias}')
+            except RuntimeError:
+                return  # Some drivers allow only one open device.
+            try:
+                reader_hook.mci(f"seek {alias} to {offset}")
+            except RuntimeError:
+                discard_device(alias)
+                return
+            prepared = alias, offset
 
         task.add_done_callback(on_ready)
         try:
@@ -624,7 +653,8 @@ class Player:
             while self._is_current(gen):
                 # Once the full response exists, one seek replaces all remaining
                 # clip transitions. Keep the current clip until its boundary.
-                if (index == len(files) and files and upcoming is None and len(clips) > index + 1
+                if (index == len(files) and files and upcoming is None
+                        and (prepared is not None or len(clips) > index + 1)
                         and task.done() and not task.cancelled() and task.exception() is None):
                     combined = task.result()
                     duration = mp3_duration(combined)
@@ -682,7 +712,11 @@ class Player:
                                 start += end - base
                                 index -= 1
                                 continue
-                    result = await self._play_clip(gen, files[index], index, request.modified_at, start, base)
+                    if prepared is not None and files[index] == task.result():
+                        device, prepared = prepared, None
+                        result = await self._play_clip(gen, files[index], index, request.modified_at, start, base, device)
+                    else:
+                        result = await self._play_clip(gen, files[index], index, request.modified_at, start, base)
                     if isinstance(result, tuple):
                         direction, start = result
                         index += direction
@@ -704,6 +738,8 @@ class Player:
                 state = "error"
         finally:
             task.remove_done_callback(on_ready)
+            if prepared is not None:
+                discard_device(prepared[0])
             if upcoming is not None:
                 upcoming.cancel()
                 await asyncio.gather(upcoming, return_exceptions=True)
@@ -721,9 +757,14 @@ class Player:
                         self._source = None
                     self._wake_engine()
 
-    async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0):
-        alias = f"{self.alias_prefix}{gen}_{index}"
-        reader_hook.mci(f'open "{mp3}" type mpegvideo alias {alias}')
+    async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0, prepared=None):
+        if prepared is None:
+            alias = f"{self.alias_prefix}{gen}_{index}"
+            reader_hook.mci(f'open "{mp3}" type mpegvideo alias {alias}')
+        else:
+            alias, offset = prepared
+            if start == offset:
+                start = 0
         try:
             started = heard = False
             set_speed = 1.0
