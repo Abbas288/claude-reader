@@ -542,22 +542,21 @@ class Player:
             await asyncio.sleep(0.4 * (2 ** attempt))
 
     async def _playlist(self, task, clips, ready):
-        if task.done():
-            yield task.result()
-            return
         index = 0
         while True:
-            if task.done():
-                audio = task.result()
-                if not clips:  # Disk cache hit.
-                    yield audio
-                    return
-                if index == len(clips):
-                    return
+            if task.cancelled():
+                raise asyncio.CancelledError
+            if index == 0 and task.done() and task.exception() is None:
+                yield task.result()  # A complete recording, including disk cache hits.
+                return
             if index in clips:
                 for file in clips[index]:
                     yield file
                 index += 1
+            elif task.done():
+                # Surface synthesis errors only after playing all contiguous ready clips.
+                task.result()
+                return
             else:
                 ready.clear()
                 await ready.wait()

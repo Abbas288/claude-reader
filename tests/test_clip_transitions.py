@@ -9,6 +9,31 @@ from unittest.mock import patch
 from audio_fakes import FakeAudio, gui, hook, wait_until
 
 
+class Playlist(unittest.IsolatedAsyncioTestCase):
+    async def test_ready_clips_survive_later_failure(self):
+        for already_failed in (False, True):
+            with self.subTest(already_failed=already_failed):
+                result = asyncio.get_running_loop().create_future()
+                clips = {0: ["first"], 1: ["second-a", "second-b"]}
+                queue = gui["Player"]()._playlist(result, clips, asyncio.Event())
+                played = []
+                if not already_failed:
+                    played.append(await anext(queue))
+                result.set_exception(RuntimeError("Third clip failed"))
+                with self.assertRaisesRegex(RuntimeError, "Third clip failed"):
+                    async for clip in queue:
+                        played.append(clip)
+                self.assertEqual(played, ["first", "second-a", "second-b"])
+
+    async def test_cancelled_playlist_does_not_play_buffered_audio(self):
+        result = asyncio.get_running_loop().create_future()
+        queue = gui["Player"]()._playlist(result, {0: ["first"], 1: ["second"]}, asyncio.Event())
+        self.assertEqual(await anext(queue), "first")
+        result.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await anext(queue)
+
+
 class ClipTransition(unittest.TestCase):
     def setUp(self):
         gc.collect()
