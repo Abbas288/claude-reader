@@ -66,11 +66,13 @@ Start-Process (Join-Path $app 'Claude-reader.exe')
 
 ### Updating an existing installation
 
-For version 1.3, place both Lessac files beside your existing NST model. Copy both speech rule files with the updated hook. Old text files may already contain expanded Swedish abbreviations. New responses are formatted for speech when the player chooses a voice.
+Close the player and back up the existing app and hook files. Replace the player executable, including any desktop copy. When updating from 1.3 to 1.4, this is the only step. The voices, browser extension and Claude hook are unchanged.
 
-Close the player and back up the existing app and hook files first. When upgrading from version 1.1 or earlier, keep the original app directory under `%LOCALAPPDATA%\Claude-uppläsning` and replace the executable there. Copy the hook files listed above. Update the Stop hook and any stop shortcut to use `reader_hook.py`. If you have a separate desktop copy, replace that executable too.
+For versions before 1.3, place both Lessac files beside your existing NST model. Copy both speech rule files with the updated hook. Old text files may already contain expanded Swedish abbreviations. New responses are formatted for speech when the player chooses a voice.
 
-The player imports older preferences and tab bindings without changing the original files. It reuses existing response, voice and cache directories. The browser installer preserves the original extension path and ID. Run it again, then reload the extension in the browser.
+When upgrading from version 1.1 or earlier, keep the original app directory under `%LOCALAPPDATA%\Claude-uppläsning`. Copy the hook files listed above. Update the Stop hook and any stop shortcut to use `reader_hook.py`. Run the browser installer again and reload the extension in your browser.
+
+The player imports older preferences and tab bindings without changing the original files. It reuses existing response, voice and cache directories. The browser installer preserves the original extension path and ID.
 
 ### Claude Code
 
