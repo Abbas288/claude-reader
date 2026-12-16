@@ -1574,25 +1574,34 @@ class Controller:
         end.pack(side="right")
         track = tk.Canvas(row, width=1, height=4*pad, bg=bg, bd=0, highlightthickness=0)
         track.pack(side="left", fill="both", expand=True, padx=pad)
-        drag = None
+        width = max(2, pad // 2)
+        rail = track.create_line(0, 0, 0, 0, width=width, fill="#505050", capstyle="round")
+        progress = track.create_line(0, 0, 0, 0, width=width, fill="white", capstyle="round", tags="seek")
+        thumb = track.create_oval(0, 0, 0, 0, fill="white", outline="", tags="seek")
+        drag = last_draw = None
 
         def draw(e=None):
+            nonlocal last_draw
             timestamp, duration = self.player.playback_time()
             if drag is not None and drag[:2] == (self.player, self.player._gen):
                 timestamp = drag[2]
-            current.configure(text=format_time(timestamp))
-            end.configure(text=format_time(duration) if duration else "–:––")
-            track.configure(cursor="hand2" if duration else "arrow")
-            track.delete("all")
             x, y = track.winfo_width() - pad, track.winfo_height() // 2
-            if x <= pad:
+            middle = pad + round((x - pad) * timestamp / duration) if duration else None
+            display = (format_time(timestamp), format_time(duration) if duration else "–:––", x, y, middle)
+            if display == last_draw:
                 return
-            width = max(2, pad // 2)
-            track.create_line(pad, y, x, y, width=width, fill="#505050", capstyle="round")
-            if duration:
-                middle = pad + round((x - pad) * timestamp / duration)
-                track.create_line(pad, y, middle, y, width=width, fill="white", capstyle="round")
-                track.create_oval(middle-pad, y-pad, middle+pad, y+pad, fill="white", outline="")
+            if last_draw is None or display[0] != last_draw[0]:
+                current.configure(text=display[0])
+            if last_draw is None or display[1] != last_draw[1]:
+                end.configure(text=display[1])
+                track.configure(cursor="hand2" if duration else "arrow")
+                track.itemconfigure("seek", state="normal" if duration else "hidden")
+            if last_draw is None or display[2:4] != last_draw[2:4]:
+                track.coords(rail, pad, y, x, y)
+            if middle is not None:
+                track.coords(progress, pad, y, middle, y)
+                track.coords(thumb, middle-pad, y-pad, middle+pad, y+pad)
+            last_draw = display
 
         def seek(e, begin=False, release=False):
             nonlocal drag
@@ -1688,9 +1697,10 @@ class Controller:
             choices[code] = button(2, i, label, lambda lang=code: self.choose_language(lang))
         timeline_row, draw_time = self.create_timeline(frame, bg, pad)
         visible = False
+        last_controls = None
 
         def update(*args, **kwargs):
-            nonlocal visible
+            nonlocal visible, last_controls
             state = self.player.state
             active = state in ("paused", "playing", "loading")
             if active != visible:
@@ -1703,15 +1713,21 @@ class Controller:
                     self.place_popup(menu)
             if active:
                 draw_time()
+            can_play = active or self.has_response()
+            language = self.languages.get(self.selected, "auto")
+            current_controls = (state, can_play, self.player.speed, self.selected, language)
+            if last_controls == current_controls:
+                return
+            last_controls = current_controls
             action = "Pause" if state in ("playing", "loading") else "Play"
             play.configure(text=action, image=icons[action])
-            for b, allowed in ((back, active), (forward, active), (play, active or self.has_response()),
+            for b, allowed in ((back, active), (forward, active), (play, can_play),
                                 (minus, self.player.speed > SPEEDS[0]),
                                 (plus, self.player.speed < SPEEDS[-1])):
                 b.configure(state="normal" if allowed else "disabled", cursor="hand2" if allowed else "arrow")
             value.configure(text=f"{self.player.speed:g}×")
             for code, choice in choices.items():
-                selected = code == self.languages.get(self.selected, "auto")
+                selected = code == language
                 choice.configure(bg=fg if selected else panel, fg=bg if selected else fg,
                                  cursor="hand2" if self.selected else "arrow",
                                  state="normal" if self.selected else "disabled")

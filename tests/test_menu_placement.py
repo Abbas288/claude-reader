@@ -47,11 +47,27 @@ class Placement(unittest.TestCase):
                 frame = m.winfo_children()[0]
                 track = next(w for row in frame.winfo_children() for w in row.winfo_children()
                             if isinstance(w, tk.Canvas))
+                items = track.find_all()
+                self.assertEqual(len(items), 3)
+                with patch.object(tk.Button, "configure", autospec=True) as configure:
+                    k._refresh_menu(False)
+                    self.assertEqual(track.find_all(), items)
+                    configure.assert_not_called()
+                before = track.coords(items[-1])
                 track.event_generate("<ButtonPress-1>", x=5, y=4)
                 track.event_generate("<B1-Motion>", x=track.winfo_width()//2, y=4)
+                self.assertEqual(track.find_all(), items)
+                self.assertNotEqual(track.coords(items[-1]), before)
                 self.assertEqual(k.player.playback_time()[0], 0)
                 track.event_generate("<ButtonRelease-1>", x=track.winfo_width()//2, y=4)
                 self.assertAlmostEqual(k.player.playback_time()[0], 30000, delta=1200)
                 self.assertEqual(k.player.state, "paused")
+                track.event_generate("<ButtonPress-1>", x=5, y=4)
+                k.player._gen += 1
+                k.player._target_ms = None
+                k.player._position = 2000
+                k._refresh_menu(False)
+                track.event_generate("<ButtonRelease-1>", x=5, y=4)
+                self.assertEqual(k.player.playback_time()[0], 2000)
                 k.player.stop()
                 k.close_menu(m)
