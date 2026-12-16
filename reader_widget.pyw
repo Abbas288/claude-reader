@@ -332,7 +332,10 @@ class Player:
     def jump_by(self, seconds):
         with self._lock:
             if self._state in ("playing", "loading"):
-                self._jump_ms += seconds * 1000
+                if self._paused and self._duration:
+                    self.seek_to(self.playback_time()[0] + seconds * 1000)
+                else:
+                    self._jump_ms += seconds * 1000
 
     def set_speed(self, speed):
         with self._lock:
@@ -601,7 +604,13 @@ class Player:
                     file = upcoming.result()
                     upcoming = None
                     if file is None:
-                        break
+                        # A paused skip can pass the end before synthesis reports the duration.
+                        with self._lock:
+                            if self._gen != gen or not self._paused or not files:
+                                break
+                        index -= 1
+                        start = -1  # Relative to the last clip's actual MCI length.
+                        continue
                     files.append(file)
                     boundaries.append(boundaries[-1] + mp3_duration(file))
                 try:

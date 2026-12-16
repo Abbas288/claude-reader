@@ -1,4 +1,5 @@
 import asyncio
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -41,8 +42,47 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(job, 1)
         self.assertEqual(sp._jump_ms, 10000)
 
+    async def test_paused_skip_past_end_keeps_last_position_and_allows_rewind(self):
+        for preparing in (False, True):
+            with self.subTest(preparing=preparing), tempfile.TemporaryDirectory() as folder:
+                sp = gui["Player"]()
+                sp._state, sp._paused, sp._source = "playing", True, "A"
+                clip = Path(folder) / "short.mp3"
+                clip.write_bytes(bytes(48000))
+                result = asyncio.get_running_loop().create_future()
+                ready = asyncio.Event()
+                result.add_done_callback(lambda _: ready.set())
+                if not preparing:
+                    result.set_result(clip)
+                commands = []
+
+                def mci(row):
+                    commands.append(row)
+                    if row.endswith(" length"): return "8000"
+                    if row.endswith(" position"): return "0"
+                    return ""
+
+                with patch.object(gui["reader_hook"], "mci", mci):
+                    request = gui["AudioRequest"]("A", 1, "Sample")
+                    job = asyncio.create_task(sp._run_playback(0, request, result, {0: [clip]}, ready))
+                    try:
+                        await wait_for_playback(lambda: any(c.startswith("open ") for c in commands))
+                        sp.jump_by(10)
+                        if preparing:
+                            await wait_for_playback(lambda: any(c.startswith("close ") for c in commands))
+                            result.set_result(clip)
+                        await wait_for_playback(lambda: job.done() or "seek reader0_0 to 7999" in commands)
+                        self.assertEqual(sp.state, "paused")
+                        self.assertEqual(sp.playback_time(), (7999, 8000))
+                        sp.jump_by(-10)
+                        await wait_for_playback(lambda: "seek reader0_0 to 0" in commands)
+                        self.assertEqual(sp.playback_time(), (0, 8000))
+                        self.assertFalse(any(c.startswith("play ") for c in commands))
+                    finally:
+                        sp.stop()
+                        await job
+
     async def test_paused_timeline_across_clip_boundaries(self):
-        import tempfile
         sp = gui["Player"]()
         sp._state, sp._paused, sp._source = "playing", True, "A"
         commands = []
