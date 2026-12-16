@@ -1641,69 +1641,79 @@ class Controller:
         menu.overrideredirect(True)
         menu.attributes("-topmost", True)
         self.menu = menu
-        bg, panel, fg = "#111111", "#222222", "#f4f4f4"
+        bg, panel, fg = "#0d0d0d", "#202020", "#f4f4f4"
         pad = max(2, round(4*self.scale))
         frame = tk.Frame(menu, bg=bg, padx=pad, pady=pad)
         frame.pack(fill="both", expand=True, padx=1, pady=1)
 
-        def button(row, text, command, column):
-            b = tk.Button(row, text=text, command=command, bg=panel, fg=fg,
-                          activebackground="#393939", activeforeground="white", bd=0,
-                          disabledforeground="#777777", highlightthickness=0, cursor="hand2",
-                          padx=pad, pady=pad//2, font=self.text_font)
-            b.grid(row=0, column=column, sticky="ew", padx=1)
+        controls = tk.Frame(frame, bg=bg)
+        controls.pack(fill="x")
+        for i in range(3):
+            controls.columnconfigure(i, minsize=round(46*self.scale), weight=1, uniform="controls")
+
+        def button(row, column, text, command):
+            b = tk.Button(controls, text=text, command=command, bg=panel if row else bg, fg=fg,
+                          activebackground="#383838", activeforeground="white", bd=0,
+                          disabledforeground="#777777", highlightthickness=1, highlightbackground=bg,
+                          highlightcolor="#acacac", cursor="hand2", relief="flat",
+                          padx=pad//2, pady=pad//2, font=self.text_font)
+            b.grid(row=row, column=column, sticky="nsew", pady=(pad//2 if row else 0, 0))
+            def activate(event):
+                b.invoke()
+                return "break"
+            b.bind("<Return>", activate)
             return b
 
-        jump = tk.Frame(frame, bg=bg)
-        jump.pack(fill="x")
-        back = button(jump, "−10 s", lambda: self.player.jump_by(-10), 0)
-        forward = button(jump, "+10 s", lambda: self.player.jump_by(10), 1)
-        for i in range(2):
-            jump.columnconfigure(i, weight=1, uniform="jump")
+        def toggle():
+            self.play_pause()
+            update()
 
-        row = tk.Frame(frame, bg=bg)
-        row.pack(fill="x", pady=(pad, 0))
-        tk.Label(row, text="Speed", bg=bg, fg="#c7c7c7", font=self.text_font).grid(
-            row=0, column=0, sticky="w", padx=(2, pad))
+        icons = {name: tk.PhotoImage(master=menu, data=menu_icon_data(name.lower(), self.scale, fg),
+                                    format="png") for name in ("Play", "Pause")}
+        back = button(0, 0, "−10 s", lambda: self.player.jump_by(-10))
+        play = button(0, 1, "Play", toggle)
+        forward = button(0, 2, "+10 s", lambda: self.player.jump_by(10))
+
         def change_speed(step):
-            i = SPEEDS.index(self.player.speed) + step
+            i = SPEEDS.index(self.player.speed) + step if step else SPEEDS.index(1.0)
             if 0 <= i < len(SPEEDS):
                 self.choose_speed(SPEEDS[i])
                 update()
-        minus = button(row, "−", lambda: change_speed(-1), 1)
-        value = tk.Label(row, width=5, bg=bg, fg=fg, font=self.text_font)
-        value.grid(row=0, column=2)
-        plus = button(row, "+", lambda: change_speed(1), 3)
-        languages = tk.Frame(frame, bg=bg)
-        languages.pack(fill="x", pady=(pad, 0))
+        minus = button(1, 0, "−", lambda: change_speed(-1))
+        value = button(1, 1, "1.25×", lambda: change_speed(0))
+        controls.columnconfigure(1, minsize=max(round(46*self.scale), value.winfo_reqwidth()))
+        plus = button(1, 2, "+", lambda: change_speed(1))
         choices = {}
         for i, (code, label) in enumerate((("auto", "Auto"), ("sv", "SV"), ("en", "EN"))):
-            languages.columnconfigure(i, weight=1)
-            choices[code] = button(languages, label, lambda lang=code: self.choose_language(lang), i)
+            choices[code] = button(2, i, label, lambda lang=code: self.choose_language(lang))
         timeline_row, draw_time = self.create_timeline(frame, bg, pad)
         visible = False
 
         def update(*args, **kwargs):
             nonlocal visible
-            active = self.player.state in ("paused", "playing", "loading")
+            state = self.player.state
+            active = state in ("paused", "playing", "loading")
             if active != visible:
                 visible = active
                 if active:
-                    timeline_row.pack(fill="x", before=jump, pady=(0, pad))
+                    timeline_row.pack(fill="x", before=controls, pady=(0, pad))
                 else:
                     timeline_row.pack_forget()
                 if menu.winfo_ismapped():
                     self.place_popup(menu)
             if active:
                 draw_time()
-            for b, allowed in ((back, active), (forward, active),
+            action = "Pause" if state in ("playing", "loading") else "Play"
+            play.configure(text=action, image=icons[action])
+            for b, allowed in ((back, active), (forward, active), (play, active or self.has_response()),
                                 (minus, self.player.speed > SPEEDS[0]),
                                 (plus, self.player.speed < SPEEDS[-1])):
-                b.configure(state="normal" if allowed else "disabled")
+                b.configure(state="normal" if allowed else "disabled", cursor="hand2" if allowed else "arrow")
             value.configure(text=f"{self.player.speed:g}×")
             for code, choice in choices.items():
                 selected = code == self.languages.get(self.selected, "auto")
                 choice.configure(bg=fg if selected else panel, fg=bg if selected else fg,
+                                 cursor="hand2" if self.selected else "arrow",
                                  state="normal" if self.selected else "disabled")
 
         self._refresh_menu = update

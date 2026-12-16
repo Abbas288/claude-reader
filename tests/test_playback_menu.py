@@ -23,6 +23,7 @@ class PlaybackMenu(unittest.TestCase):
         k.text_font="TkDefaultFont"
         k.player=gui["Player"]()
         k.player._state="playing"
+        k.play_pause = Mock(side_effect=k.player.toggle_pause)
         k.save=Mock()
         k.set_hover=Mock()
         k.has_response=lambda:True
@@ -34,12 +35,37 @@ class PlaybackMenu(unittest.TestCase):
                     yield b
                     yield from children(b)
             buttons={w.cget("text"):w for w in children(menu) if isinstance(w,tk.Button)}
+            pause = buttons["Pause"]
+            playing_icon = pause.cget("image")
+            self.assertTrue(playing_icon)
+            pause.invoke()
+            self.assertEqual(k.player.state, "paused")
+            self.assertEqual(pause.cget("text"), "Play")
+            self.assertNotEqual(pause.cget("image"), playing_icon)
+            pause.invoke()
+            self.assertEqual(k.player.state, "playing")
+            self.assertEqual(pause.cget("text"), "Pause")
+            width = menu.winfo_reqwidth()
             buttons["+"].invoke()
             self.assertEqual(k.player.speed,1.25)
             k.save.assert_called_once()
+            menu.update_idletasks()
+            self.assertEqual(menu.winfo_reqwidth(), width)
+            reset = buttons["1×"]
+            self.assertEqual(reset.cget("text"), "1.25×")
+            reset.invoke()
+            self.assertEqual(k.player.speed, 1)
+            self.assertEqual(reset.cget("text"), "1×")
             self.assertIs(k.menu,menu)
             buttons["−10 s"].invoke()
             self.assertEqual(k.player._jump_ms,-10000)
             k.player.stop()
+            k.has_response = lambda: False
             k._refresh_menu(False)
             self.assertEqual(str(buttons["+10 s"].cget("state")),"disabled")
+            self.assertEqual(str(pause.cget("state")), "disabled")
+            self.assertEqual(str(pause.cget("cursor")), "arrow")
+            k.has_response = lambda: True
+            k._refresh_menu(False)
+            self.assertEqual(str(pause.cget("state")), "normal")
+            self.assertEqual(str(pause.cget("cursor")), "hand2")

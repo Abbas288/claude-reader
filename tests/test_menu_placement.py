@@ -15,6 +15,7 @@ class Placement(unittest.TestCase):
         k.selected, k.languages = "sample", {}
         k.text_font="TkDefaultFont"
         k.player=gui["Player"]()
+        k.has_response=lambda:True
         k.set_hover=lambda _:None
         k.root.deiconify()
         real=tk.Toplevel

@@ -135,6 +135,9 @@ def _rounded_rect(x, y, half_width, half_height, radius):
 
 
 def _menu_shape(shape, x, y):
+    if shape in ("play", "pause"):
+        symbol = _symbol("playing" if shape == "pause" else "idle", x, y)
+        return max(math.hypot(x, y) - 11, -symbol)
     if shape == "window":
         screen = abs(_rounded_rect(x, y+1.6, 5.2, 3.4, 1.25))-.56
         stand = min(_line(x,y,0,2,0,4.7), _line(x,y,-2.4,4.7,2.4,4.7))-.56
@@ -153,7 +156,7 @@ def _menu_shape(shape, x, y):
 @lru_cache(maxsize=24)
 def menu_icon_data(shape, scale, color):
     """Encode a transparent PNG for Tk PhotoImage."""
-    side = max(1, round(14*scale))
+    side = max(1, round((24 if shape in ("play", "pause") else 14)*scale))
     rgb = bytes.fromhex(color.lstrip("#"))
     rows = bytearray()
     for y in range(side):

@@ -8,7 +8,7 @@ The interface, source code and developer documentation are in English. Speech ru
 
 - Hover over the arrow to pick a Windows Terminal tab, or click it to cycle through sources.
 - Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2×.
-- Right-click Play to see elapsed time. Once the full recording is ready, click or drag the timeline to seek without changing the pause state.
+- Right-click Play to pause, resume or skip without leaving the menu. Click the speed value to reset to 1×. Once the full recording is ready, click or drag the timeline to seek without changing the pause state.
 - Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs and press Play to continue the same answer. The player remembers your position for this session. A new answer starts at the beginning.
 - Enable prefetch per source or turn on autoplay for the selected source.
