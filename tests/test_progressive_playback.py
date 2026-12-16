@@ -117,15 +117,23 @@ class ProgressivePlayback(unittest.TestCase):
         first = threading.Event()
         text = "First part. Second part. Third part."
         parts = text.split(". ")
+        seeks = []
+        def mci(command):
+            if command.endswith(" length"):
+                return str(gui["mp3_duration"](audio.current_item))
+            if command.startswith("seek "):
+                seeks.append(int(command.split()[-1]))
+            return audio.mci(command)
+
         async def synthesis(bit, file):
             if bit == parts[0]:
                 first.set()
             if bit == parts[1]:
                 while not last.is_set():
                     await asyncio.sleep(.01)
-            file.write_bytes(bit.encode())
+            file.write_bytes(bit.encode() * 6)  # Six bytes per millisecond.
 
-        with tempfile.TemporaryDirectory() as root, patch.multiple(hook, TMP=Path(root), LOG_FILE=Path(root)/"test.log"), patch.dict(gui, AUDIO_CACHE=Path(root)/"cache"), patch.multiple(hook, split_text=lambda _: parts, synthesize=synthesis, mci=audio.mci):
+        with tempfile.TemporaryDirectory() as root, patch.multiple(hook, TMP=Path(root), LOG_FILE=Path(root)/"test.log"), patch.dict(gui, AUDIO_CACHE=Path(root)/"cache"), patch.multiple(hook, split_text=lambda _: parts, synthesize=synthesis, mci=mci):
             sp = gui["Player"]()
             job = audio_request("test", 1, text)
             try:
@@ -142,7 +150,10 @@ class ProgressivePlayback(unittest.TestCase):
                 wait_until(lambda: audio.state == "playing")
                 audio.allow_finish.set()
                 wait_until(lambda: sp.state == "idle")
-                self.assertEqual([data.decode() for _, data in audio.played], parts)
+                self.assertEqual(len(audio.played), 2)
+                self.assertEqual(seeks, [len(parts[0])])
+                intro, combined = [data for _, data in audio.played]
+                self.assertEqual(intro + combined[seeks[0]*6:], b"".join(bit.encode()*6 for bit in parts))
             finally:
                 last.set()
                 sp.shutdown()

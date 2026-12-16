@@ -10,6 +10,53 @@ from audio_fakes import FakeAudio, gui, hook, wait_until
 
 
 class Playlist(unittest.IsolatedAsyncioTestCase):
+    async def test_switch_to_finished_audio_once_without_replaying_the_intro(self):
+        player = gui["Player"]()
+        request = gui["AudioRequest"]("A", 8, "Four paragraphs.")
+        ready = asyncio.get_running_loop().create_future()
+        clips = {i: [f"part-{i}"] for i in range(4)}
+        played = []
+
+        async def play(gen, file, index, modified, start, base):
+            played.append((file, start, base))
+            if len(played) == 1:
+                ready.set_result("full")
+                return 1, 1500  # A skip extending past the first clip.
+            return True
+
+        with patch.object(player, "_play_clip", play), patch.dict(
+                gui, mp3_duration=lambda file: 32000 if file == "full" else 8000):
+            await player._run_playback(0, request, ready, clips, asyncio.Event())
+        self.assertEqual(played, [("part-0", 0, 0), ("full", 9500, 0)])
+        self.assertEqual(player.state, "idle")
+
+    async def test_join_keeps_paused_absolute_seek_and_speed(self):
+        player = gui["Player"]()
+        player._state, player._paused = "playing", True
+        player.set_speed(1.5)
+        request = gui["AudioRequest"]("A", 1, "Four paragraphs.")
+        ready = asyncio.get_running_loop().create_future()
+        clips = {i: [f"part-{i}"] for i in range(4)}
+        commands = []
+
+        def mci(command):
+            commands.append(command)
+            if command.startswith('open "part-0"'):
+                ready.set_result("full")
+                player.seek_to(20000)
+            if command.endswith(" length"):
+                return "32000" if any('open "full"' in c for c in commands) else "8000"
+            if command.startswith("seek "):
+                player.stop()
+            return ""
+
+        with patch.object(hook, "mci", mci), patch.dict(
+                gui, mp3_duration=lambda file: 32000 if file == "full" else 8000):
+            await asyncio.wait_for(player._run_playback(0, request, ready, clips, asyncio.Event()), 2)
+        self.assertIn("seek reader0_0 to 20000", commands)
+        self.assertIn("set reader0_0 speed 1500", commands)
+        self.assertFalse(any(c.startswith("play ") for c in commands))
+
     async def test_retry_resumes_at_the_last_finished_clip(self):
         player = gui["Player"]()
         request = gui["AudioRequest"]("A", 8, "Two paragraphs.")

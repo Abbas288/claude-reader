@@ -622,6 +622,18 @@ class Player:
                     if self._gen == gen:
                         self._buffered_ms = buffered
             while self._is_current(gen):
+                # Once the full response exists, one seek replaces all remaining
+                # clip transitions. Keep the current clip until its boundary.
+                if (index == len(files) and files and upcoming is None and len(clips) > index + 1
+                        and task.done() and not task.cancelled() and task.exception() is None):
+                    combined = task.result()
+                    duration = mp3_duration(combined)
+                    if 0 < boundaries[-1] < duration:
+                        await playlist.aclose()
+                        start += boundaries[-1]
+                        index = 0
+                        files = [combined]
+                        boundaries = [0, duration]
                 if index == len(files):
                     if upcoming is None:
                         upcoming = asyncio.create_task(anext(playlist, None))
