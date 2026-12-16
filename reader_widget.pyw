@@ -122,11 +122,12 @@ class AudioCache:
 
 
 class SynthesisSlots:
-    """Prioritize manual playback when a synthesis slot becomes available."""
+    """Keep a slot for Play so background work cannot block every voice."""
 
     def __init__(self, active_key, count=3):
         self._active_key = active_key
         self._available = count
+        self._reserve = int(count > 1)
         self._queue = []
 
     @asynccontextmanager
@@ -134,7 +135,7 @@ class SynthesisSlots:
         ticket = asyncio.get_running_loop().create_future()
         entry = (key, ticket)
         self._queue.append(entry)
-        self._allocate()
+        self.allocate()
         try:
             await ticket
             yield
@@ -143,12 +144,16 @@ class SynthesisSlots:
                 self._queue.remove(entry)
             elif ticket.done() and not ticket.cancelled():
                 self._available += 1
-            self._allocate()
+            self.allocate()
 
-    def _allocate(self):
+    def allocate(self):
         while self._available and self._queue:
             active = self._active_key()
-            i = next((i for i, (key, _) in enumerate(self._queue) if key == active), 0)
+            i = next((i for i, (key, _) in enumerate(self._queue) if key == active), None)
+            if i is None:
+                if self._available <= self._reserve:
+                    return
+                i = 0
             _, ticket = self._queue.pop(i)
             if not ticket.cancelled():
                 self._available -= 1
@@ -476,6 +481,8 @@ class Player:
                         task.add_done_callback(lambda _: signal.set())
                         audio_jobs[job] = (directory, task)
                 if request is not None and new_playback:
+                    # The selected job may already be queued for prefetch.
+                    slots.allocate()
                     task = audio_jobs[selected][1]
                     playback = asyncio.create_task(self._run_playback(gen, request, task, *clips[selected]))
                 playback_generation = gen

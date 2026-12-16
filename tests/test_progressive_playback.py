@@ -10,6 +10,34 @@ from audio_fakes import FakeAudio, gui, hook, audio_request, wait_until
 
 
 class ProgressivePlayback(unittest.TestCase):
+    def test_play_preempts_queued_prefetch_without_waiting_for_other_tabs(self):
+        gc.collect()
+        started = []
+        release = threading.Event()
+        audio = FakeAudio()
+        async def synthesize(text, path):
+            started.append(text)
+            if text != "D":
+                while not release.is_set():
+                    await asyncio.sleep(.01)
+            path.write_bytes(text.encode())
+
+        with tempfile.TemporaryDirectory() as root, patch.dict(gui, AUDIO_CACHE=Path(root)/"cache"), patch.multiple(
+                hook, TMP=Path(root), LOG_FILE=Path(root)/"log", synthesize=synthesize, mci=audio.mci):
+            player = gui["Player"]()
+            try:
+                player.prefetch({key: audio_request(key, 1, key) for key in "ABCD"})
+                wait_until(lambda: len(started) >= 2)
+                player.start_playback("D", "D", 1)
+                wait_until(lambda: player.state == "playing" or "C" in started)
+                self.assertEqual(started, ["A", "B", "D"])
+                self.assertEqual(audio.played[0][1], b"D")
+                release.set()
+                wait_until(lambda: "C" in started)
+            finally:
+                release.set()
+                player.shutdown()
+
     def test_reuse_completed_audio_after_tab_switch(self):
         gc.collect()
         audio = FakeAudio()
