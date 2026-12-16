@@ -1696,7 +1696,7 @@ class Controller:
         menu.overrideredirect(True)
         menu.attributes("-topmost", True)
         self.menu = menu
-        bg, panel, fg = "#0d0d0d", "#202020", "#f4f4f4"
+        bg, panel, fg = "#101010", "#242424", "#f4f4f4"
         pad = max(2, round(4*self.scale))
         frame = tk.Frame(menu, bg=bg, padx=pad, pady=pad)
         frame.pack(fill="both", expand=True, padx=1, pady=1)
@@ -1706,12 +1706,25 @@ class Controller:
         for i in range(3):
             controls.columnconfigure(i, minsize=round(46*self.scale), weight=1, uniform="controls")
 
+        pills = {color: tk.PhotoImage(master=menu, data=menu_icon_data("pill", self.scale, color),
+                                     format="png") for color in (panel, fg, "#393939")}
+
+        def highlight(button, hover):
+            if button.cget("fg") == bg:  # Keep the active language legible.
+                return
+            enabled = str(button.cget("state")) != "disabled"
+            button.configure(image=pills["#393939" if hover and enabled else panel])
+
         def button(row, column, text, command):
-            b = tk.Button(controls, text=text, command=command, bg=panel if row else bg, fg=fg,
+            b = tk.Button(controls, text=text, command=command, bg=bg, fg=fg,
                           activebackground="#383838", activeforeground="white", bd=0,
                           disabledforeground="#777777", highlightthickness=1, highlightbackground=bg,
                           highlightcolor="#acacac", cursor="hand2", relief="flat",
                           padx=pad//2, pady=pad//2, font=self.text_font)
+            if row:
+                b.configure(compound="center", image=pills[panel], padx=0, pady=0, activebackground=bg)
+                b.bind("<Enter>", lambda e: highlight(b, True))
+                b.bind("<Leave>", lambda e: highlight(b, False))
             b.grid(row=row, column=column, sticky="nsew", pady=(pad//2 if row else 0, 0))
             def activate(event):
                 b.invoke()
@@ -1775,7 +1788,8 @@ class Controller:
             value.configure(text=f"{self.player.speed:g}×")
             for code, choice in choices.items():
                 selected = code == language
-                choice.configure(bg=fg if selected else panel, fg=bg if selected else fg,
+                choice.configure(image=pills[fg if selected else panel], fg=bg if selected else fg,
+                                 activeforeground=bg if selected else fg,
                                  cursor="hand2" if self.selected else "arrow",
                                  state="normal" if self.selected else "disabled")
 

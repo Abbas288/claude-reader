@@ -136,6 +136,8 @@ def _rounded_rect(x, y, half_width, half_height, radius):
 
 
 def _menu_shape(shape, x, y):
+    if shape == "pill":
+        return _rounded_rect(x, y, 22, 10, 10)
     if shape in ("play", "pause"):
         symbol = _symbol("playing" if shape == "pause" else "idle", x, y)
         return max(math.hypot(x, y) - 11, -symbol)
@@ -161,23 +163,25 @@ def _menu_shape(shape, x, y):
     return max(box, .67-checkmark)
 
 
-@lru_cache(maxsize=24)
+@lru_cache(maxsize=64)
 def menu_icon_data(shape, scale, color):
     """Encode a transparent PNG for Tk PhotoImage."""
-    side = max(1, round((24 if shape in ("play", "pause") else 14)*scale))
+    side = 24 if shape in ("play", "pause") else 14
+    w, h = (44, 20) if shape == "pill" else (side, side)
+    width, height = max(1, round(w*scale)), max(1, round(h*scale))
     rgb = bytes.fromhex(color.lstrip("#"))
     rows = bytearray()
-    for y in range(side):
+    for y in range(height):
         rows.append(0)
-        for x in range(side):
-            distance = _menu_shape(shape, (x+.5-side/2)/scale, (y+.5-side/2)/scale)
+        for x in range(width):
+            distance = _menu_shape(shape, (x+.5-width/2)/scale, (y+.5-height/2)/scale)
             a = round(255*max(0, min(1, .5-distance*scale)))
             rows.extend((*rgb, a))
 
     def png_chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data))
 
-    header = struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     return b64encode(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)
                      + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
 
