@@ -1101,9 +1101,11 @@ class Controller:
         if key in self.prefetch_sources:
             self.prefetch_sources.remove(key)
         else:
-            text = f"Responses from {self.names[key]} will be prepared locally with Piper. If local speech fails, the remaining clips will be sent to Microsoft for speech synthesis."
-            if not messagebox.askyesno("Prefetch audio for this window?", text, parent=self.menu or self.root):
-                return
+            if not key.startswith("web-local:"):
+                text = (f"Prepare audio for {self.names[key]} with Piper? "
+                        "If local speech fails, Microsoft will receive the remaining text.")
+                if not messagebox.askyesno("Enable prefetch?", text, parent=self.menu or self.root):
+                    return
             self.prefetch_sources.add(key)
         self.update_automation()
         self.save()

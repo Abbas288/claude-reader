@@ -81,6 +81,22 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_local_selection_prefetch_does_not_prompt_for_cloud_access(self):
+        k = self.k
+        key = "web-local:demo"
+        k._web_sources[key] = k.sources[key] = gui["Source"]("Page", self.folder/"web", 1)
+        k._web_requests[key] = gui["AudioRequest"](key, 1, "Local selection.")
+        k._web_players[key] = gui["Player"](web=True)
+        k.names[key] = "Page"
+        with patch.object(gui["messagebox"], "askyesno", return_value=False) as confirm:
+            k.toggle_source_prefetch(key)
+            confirm.assert_not_called()
+            self.assertIn(key, k.prefetch_sources)
+            self.assertNotIn(key, k.load_preferences()["prefetch_sources"])
+            k.toggle_source_prefetch(self.other)
+            confirm.assert_called_once()
+            self.assertNotIn(self.other, k.prefetch_sources)
+
     def test_enter_on_a_source_returns_to_playback_for_space(self):
         k = self.k
         k.close_menu(k.menu)
