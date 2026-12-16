@@ -118,6 +118,7 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | --- | --- |
 | Space | Play or pause |
 | Ctrl+V | Read copied text locally |
+| R or click the duration | Show time left at the current speed once the full recording is ready |
 | ← / → | Back or forward ten seconds |
 | Home | Return to the start of the current recording |
 | End | Stop playback and clear the current position |

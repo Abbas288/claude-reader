@@ -43,6 +43,7 @@ class PlaybackMenu(unittest.TestCase):
         self.addCleanup(k.root.destroy)
         k.menu=None
         k.scale=1
+        k.show_remaining=False
         k.selected, k.languages = "sample", {}
         k.text_font="TkDefaultFont"
         k.player=gui["Player"]()

@@ -569,6 +569,38 @@ class Autoplay(ControllerTest):
 
 
 class Pause(ControllerTest):
+    def test_remaining_time_tracks_speed_and_waits_for_the_full_recording(self):
+        k = self.k
+        k.player._position, k.player._duration = 10000, 70001
+        k.player.set_speed(1.5)
+        k.open_playback_menu()
+        k.root.update()
+        width = k.menu.winfo_reqwidth()
+        frame = k.menu.winfo_children()[0]
+        end = next(w for row in frame.winfo_children() for w in row.winfo_children()
+                   if isinstance(w, tk.Label) and w.cget("text") == "1:10")
+        self.assertEqual(str(end.cget("cursor")), "hand2")
+        end.event_generate("<ButtonPress-1>", x=5, y=4)
+        self.assertFalse(self.error)
+        k.root.update_idletasks()
+        self.assertEqual(end.cget("text"), "−0:41")
+        self.assertEqual(k.menu.winfo_reqwidth(), width)
+        self.assertTrue(k.menu.bind("<r>"))
+        self.assertTrue(k.load_preferences()["remaining"])
+        k.player.set_speed(2)
+        k._refresh_menu(False)
+        self.assertEqual(end.cget("text"), "−0:31")
+        k.player._duration, k.player._buffered_ms = None, 20000
+        k._refresh_menu(False)
+        self.assertEqual(end.cget("text"), "0:20+")
+        self.assertEqual(str(end.cget("cursor")), "arrow")
+        k.player._duration = 70000
+        k.toggle_remaining()
+        self.assertEqual(end.cget("text"), "1:10")
+        self.assertEqual(k.player.state, "paused")
+        self.assertEqual(k.player.playback_time()[0], 10000)
+        self.assertFalse(self.error)
+
     def test_many_web_selections_release_work_and_keep_positions(self):
         k = self.k
         players = set()

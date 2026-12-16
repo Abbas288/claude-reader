@@ -12,6 +12,7 @@ class Placement(unittest.TestCase):
         k.root.attributes("-alpha",0)
         self.addCleanup(k.root.destroy)
         k.scale=1
+        k.show_remaining=False
         k.selected, k.languages = "sample", {}
         k.text_font="TkDefaultFont"
         k.player=gui["Player"]()

@@ -4,6 +4,7 @@ import asyncio
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -1061,6 +1062,7 @@ class Controller:
         self.languages = self.preferences["languages"]
         self.player.set_speed(self.preferences.get("speed", 1.0))
         self.compact = self.preferences.get("compact") is not False
+        self.show_remaining = self.preferences.get("remaining") is True
         self.autoplay = self.preferences.get("autoplay") is True
         self.listened = self.preferences.get("listened", {})
         self.selected = self.preferences.get("selected")
@@ -1120,6 +1122,7 @@ class Controller:
             self.preferences["selected"] = self.selected
         data = {"pos": [self.root.winfo_rootx(), self.root.winfo_rooty()], "selected": self.preferences["selected"],
                 "bookmarks": self._claude_player.export_positions(),
+                "remaining": self.show_remaining,
                 "languages": {key: lang for key, lang in self.languages.items() if key not in self._web_sources},
                 "listened": {n:t for n,t in self.listened.items() if n not in self._web_sources}, "compact": self.compact,
                 "prefetch_sources": sorted(self.prefetch_sources - self._web_sources.keys()), "autoplay": self.autoplay, "speed": self.player.speed}
@@ -1351,6 +1354,7 @@ class Controller:
                          "KP_Subtract", "Key-0", "KP_0", "Down", "Shift-F10", *languages):
             window.bind(f"<{key_name}>", command)
         window.bind("<Control-v>", self.paste_selection)
+        window.bind("<r>", self.toggle_remaining)
 
     def open_on_hover(self):
         self._tooltip_timer = None
@@ -1753,6 +1757,7 @@ class Controller:
                 ("Go to start", "Home"),
                 ("Speed", "−   +"),
                 ("Reset to 1×", "0"),
+                ("Time left / duration", "R"),
                 ("Auto / Swedish / English", "A   S   E"),
                 ("Select source", "↓   ↑   Enter"),
                 ("Find source", "Type in list"),
@@ -1777,10 +1782,19 @@ class Controller:
         menu.focus_force()
         return "break"
 
+    def toggle_remaining(self, event=None):
+        if self.player.seek_range()[2]:
+            self.show_remaining = not self.show_remaining
+            self.save()
+            if self._refresh_menu:
+                self._refresh_menu(False)
+        return "break"
+
     def create_timeline(self, frame, bg, pad):
         row = tk.Frame(frame, bg=bg)
         current = tk.Label(row, text="0:00", font=self.text_font, bg=bg, fg="white")
         end = tk.Label(row, text="–:––", font=self.text_font, bg=bg, fg="#bbbbbb")
+        end.bind("<ButtonPress-1>", self.toggle_remaining)
         current.pack(side="left")
         end.pack(side="right")
         track = tk.Canvas(row, width=1, height=4*pad, bg=bg, bd=0, highlightthickness=0)
@@ -1799,13 +1813,16 @@ class Controller:
             x, y = track.winfo_width() - pad, track.winfo_height() // 2
             middle = pad + round((x - pad) * min(1, timestamp / duration)) if duration else None
             length = format_time(duration) + ("" if complete else "+") if duration else "–:––"
+            if complete and self.show_remaining:
+                seconds = math.ceil(max(0, duration - timestamp) / (1000 * self.player.speed))
+                length = "−" + format_time(seconds * 1000)
             display = (format_time(timestamp), length, x, y, middle)
             if display == last_draw:
                 return
             if last_draw is None or display[0] != last_draw[0]:
                 current.configure(text=display[0])
             if last_draw is None or display[1] != last_draw[1]:
-                end.configure(text=display[1])
+                end.configure(text=display[1], cursor="hand2" if complete else "arrow")
                 track.configure(cursor="hand2" if duration else "arrow")
                 track.itemconfigure("seek", state="normal" if duration else "hidden")
             if last_draw is None or display[2:4] != last_draw[2:4]:
