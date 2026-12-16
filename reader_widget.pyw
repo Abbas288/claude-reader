@@ -51,6 +51,10 @@ class AudioRequest:
     language: str = "auto"
 
     @cached_property
+    def digest(self):
+        return AudioCache._hash(self.text)
+
+    @cached_property
     def audio_key(self):
         language = reader_hook.detect_language(self.text) if self.language == "auto" else self.language
         return self.source, self.text, language
@@ -316,15 +320,34 @@ class Player:
                 self._target_ms = max(0, min(ms, self._duration - 1) if self._duration else ms)
                 self._jump_ms = 0
 
-    def _remember_position(self):
+    def _remember_position(self, bookmarks):
         response = self._request
         timestamp, duration = self.playback_time()
         if response and timestamp and (not duration or timestamp < duration):
-            self._bookmarks[response.source] = (response.modified_at, AudioCache._hash(response.text), timestamp)
+            bookmarks[response.source] = (response.modified_at, response.digest, timestamp)
+
+    def export_positions(self):
+        with self._lock:
+            bookmarks = self._bookmarks.copy()
+            self._remember_position(bookmarks)
+            return dict(list(bookmarks.items())[-16:])
+
+    def restore_positions(self, data):
+        if not isinstance(data, dict):
+            return
+        with self._lock:
+            for key, entry in list(data.items())[-16:]:
+                if key.startswith(("web-local:", "web-sofie:")) or not isinstance(entry, list) or len(entry) != 3:
+                    continue
+                stamp, digest, ms = entry
+                if (type(stamp) in (int, float) and 0 < stamp < 1e12
+                        and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
+                        and type(ms) is int and 0 < ms < 2**31):
+                    self._bookmarks[key] = (stamp, digest, ms)
 
     def leave_source(self):
         with self._lock:
-            self._remember_position()
+            self._remember_position(self._bookmarks)
             self.stop()
 
     def forget_position(self, source):
@@ -762,7 +785,7 @@ class Player:
             with self._lock:
                 if self._gen == gen:
                     if state == "error":
-                        self._remember_position()
+                        self._remember_position(self._bookmarks)
                     self._request = None
                     self._position = self._jump_ms = self._buffered_ms = 0
                     self._target_ms = self._duration = None
@@ -1032,6 +1055,7 @@ class Controller:
         self._web_requests = {}
         self.terminal_watcher = terminal_watcher
         self.preferences = self.load_preferences()
+        self._claude_player.restore_positions(self.preferences.get("bookmarks"))
         self.languages = self.preferences["languages"]
         self.player.set_speed(self.preferences.get("speed", 1.0))
         self.compact = self.preferences.get("compact") is not False
@@ -1085,12 +1109,15 @@ class Controller:
                              if lang in ("sv", "en")} if isinstance(languages, dict) else {}
         listened = data.get("listened")
         data["listened"] = {k: v for k, v in listened.items() if isinstance(v, (int, float))} if isinstance(listened, dict) else {}
-        if not isinstance(data.get("selected"), str):
+        if not isinstance(data.get("selected"), str) or data["selected"].startswith(("web-local:", "web-sofie:")):
             data["selected"] = None
         return data
 
     def save(self):
-        data = {"pos": [self.root.winfo_rootx(), self.root.winfo_rooty()], "selected": self.selected,
+        if self.selected is not None and self.selected not in self._web_sources:
+            self.preferences["selected"] = self.selected
+        data = {"pos": [self.root.winfo_rootx(), self.root.winfo_rooty()], "selected": self.preferences["selected"],
+                "bookmarks": self._claude_player.export_positions(),
                 "languages": {key: lang for key, lang in self.languages.items() if key not in self._web_sources},
                 "listened": {n:t for n,t in self.listened.items() if n not in self._web_sources}, "compact": self.compact,
                 "prefetch_sources": sorted(self.prefetch_sources - self._web_sources.keys()), "autoplay": self.autoplay, "speed": self.player.speed}
@@ -1110,6 +1137,8 @@ class Controller:
                 n == saved or self.sources[n].previous_key == saved and saved is not None,
                 self.sources[n].name.casefold() == old_name, self.sources[n].modified_at),
                 default=None)
+            if self.selected is not None and self.selected not in self._web_sources:
+                self.preferences["selected"] = self.selected
 
     def has_response(self):
         source = self.sources.get(self.selected)
@@ -2363,10 +2392,11 @@ class Controller:
             self.close_menu(self.menu)
         if self.terminal_watcher is not None:
             self.terminal_watcher.close()
+        self.drain_listened()
+        self.save()
         if self._web_player is not None:
             self._web_player.shutdown()
         self._claude_player.shutdown()
-        self.drain_listened()
         self.surface.close()
         self.root.destroy()
 

@@ -58,6 +58,49 @@ class ControllerTest(unittest.TestCase):
 
 
 class PreferenceUpgrade(ControllerTest):
+    def test_quit_and_resume_claude_after_reading_a_private_selection(self):
+        k = gui["Controller"](self.tabs)
+        with patch.object(gui["Player"], "_start_engine"), patch.object(gui["Player"], "start_playback", original_start):
+            try:
+                k.switch_source(self.demo)
+                k.play_pause()
+                k.player._position = 9567
+                k.player.toggle_pause()
+                with patch.dict(gui, WEB_QUEUE=self.folder/"inbox"):
+                    gui["WEB_QUEUE"].mkdir()
+                    (gui["WEB_QUEUE"]/"test.json").write_text(json.dumps({"title": "Secret", "text": "Private."}))
+                    k.receive_selection()
+                    k.player._position = 3813
+            finally:
+                k.shutdown()
+            saved = self.state.read_text("utf-8")
+            for value in ("web-local:", "Secret", "Private.", "Sample response"):
+                self.assertNotIn(value, saved)
+            self.start_controller(self.tabs)
+            self.assertEqual(self.k.selected, self.demo)
+            self.assertEqual(self.k.player.state, "idle")
+            self.k.play_pause()
+            self.assertEqual(self.k.player.playback_time()[0], 9567)
+            self.k.stop_playback()
+            self.k.save()
+            self.assertFalse(self.k.load_preferences()["bookmarks"])
+
+    def test_restored_positions_require_identical_text_and_valid_metadata(self):
+        digest = gui["AudioCache"]._hash("Same text")
+        self.write_preferences(self.other, bookmarks={
+            "ok": [1.5, digest, 4321], "changed": [1.5, digest, 4321],
+            "updated": [1.5, digest, 4321], "old": [1.5, digest, -1],
+            "bad": [True, digest, 987], "invalid": [1, [], 100], "broken": "bad",
+            "web-local:x": [1.5, digest, 1234]})
+        self.start_controller(self.tabs)
+        player = self.k.player
+        self.assertEqual(set(player._bookmarks), {"ok", "changed", "updated"})
+        with patch.object(player, "_start_engine"):
+            for key, text, stamp, expected in (("ok", "Same text", 1.5, 4321),
+                    ("changed", "Different text", 1.5, 0), ("updated", "Same text", 2, 0)):
+                original_start(player, text, key, stamp)
+                self.assertEqual(player.playback_time()[0], expected)
+
     def test_legacy_preferences_migrate_without_changing_original(self):
         self.state = self.folder / "reader_preferences.json"
         legacy = self.folder / "las_upp_gui.json"
