@@ -10,6 +10,51 @@ from audio_fakes import FakeAudio, gui, hook, audio_request, wait_until
 
 
 class ProgressivePlayback(unittest.TestCase):
+    def test_seek_range_follows_partially_prefetched_recording(self):
+        gc.collect()
+        audio = FakeAudio()
+        release = [threading.Event(), threading.Event()]
+        commands = []
+
+        async def synthesize(text, path):
+            if text != "one":
+                gate = release[0 if text == "two" else 1]
+                while not gate.is_set():
+                    await asyncio.sleep(.01)
+            path.write_bytes(bytes(48000))
+
+        def mci(command):
+            commands.append(command)
+            if command.endswith(" length"): return "8000"
+            if command.endswith(" position"): return "0"
+            return audio.mci(command)
+
+        with tempfile.TemporaryDirectory() as root, patch.dict(gui, AUDIO_CACHE=Path(root)/"cache"), patch.multiple(
+                hook, TMP=Path(root), LOG_FILE=Path(root)/"log", synthesize=synthesize, split_text=str.split, mci=mci):
+            player = gui["Player"]()
+            request = audio_request("A", 1, "one two three")
+            try:
+                player.prefetch({"A": request})
+                wait_until(lambda: player.prefetch_state(request) == "playable")
+                player.start_playback(request.text, "A", 1)
+                wait_until(lambda: player.state == "playing")
+                player.toggle_pause()
+                wait_until(lambda: audio.state == "paused")
+                self.assertEqual(player.seek_range(), (0, 8000, False))
+                release[0].set()
+                wait_until(lambda: player.seek_range() == (0, 16000, False))
+                player.seek_to(12000)
+                wait_until(lambda: any(c.startswith("seek ") and c.endswith("_1 to 4000") for c in commands))
+                self.assertEqual(player.state, "paused")
+                release[1].set()
+                wait_until(lambda: player.seek_range() == (12000, 24000, True))
+                player.stop()
+                self.assertEqual(player.seek_range(), (0, None, False))
+            finally:
+                for event in release:
+                    event.set()
+                player.shutdown()
+
     def test_play_preempts_queued_prefetch_without_waiting_for_other_tabs(self):
         gc.collect()
         started = []

@@ -185,6 +185,7 @@ class Player:
         self._jump_ms = 0
         self._position = 0
         self._target_ms = self._duration = None
+        self._buffered_ms = 0
         self._bookmarks = {}
         self.speed = 1.0
         self._gen = 0
@@ -218,6 +219,7 @@ class Player:
                 return
             bookmark = self._bookmarks.pop(source, None)
             self._target_ms = self._duration = None
+            self._buffered_ms = 0
             self._position = 0
             if bookmark and bookmark[:2] == (modified_at, AudioCache._hash(text)):
                 self._target_ms = bookmark[2]
@@ -291,6 +293,12 @@ class Player:
             timestamp = max(0, timestamp + self._jump_ms)
             return (min(timestamp, self._duration) if self._duration else timestamp), self._duration
 
+    def seek_range(self):
+        """Return elapsed time, playable length and whether that length is final."""
+        with self._lock:
+            elapsed, duration = self.playback_time()
+            return elapsed, duration or self._buffered_ms or None, bool(duration)
+
     def seek_to(self, ms):
         with self._lock:
             if self._state in ("playing", "loading"):
@@ -321,7 +329,7 @@ class Player:
     def stop(self):
         with self._lock:
             self._jump_ms = 0
-            self._position = 0
+            self._position = self._buffered_ms = 0
             self._target_ms = self._duration = None
             self._gen += 1
             self._request = None
@@ -498,7 +506,9 @@ class Player:
                 self._wakeup = None
 
     async def _build_audio(self, key, folder, slots, clips, ready):
+        buffered_ms = 0
         async def build_chunk(index, chunk_text):
+            nonlocal buffered_ms
             async with slots.slot(key):
                 with self._lock:
                     background = self._prefetch.get(source)
@@ -507,10 +517,12 @@ class Player:
                         raise asyncio.CancelledError
                 files = await self._synthesize(chunk_text, folder / f"chunk-{index}.mp3")
                 clips[index] = files
-                if index == 0:
-                    with self._lock:
-                        if key in self._prefetch_states:
-                            self._prefetch_states[key] = "playable"
+                buffered_ms += sum(map(mp3_duration, files))
+                with self._lock:
+                    if key == self._selected_audio_key():
+                        self._buffered_ms = buffered_ms
+                    if index == 0 and key in self._prefetch_states:
+                        self._prefetch_states[key] = "playable"
                 ready.set()
                 return files
 
@@ -599,6 +611,12 @@ class Player:
 
         task.add_done_callback(on_ready)
         try:
+            if clips and not task.done():
+                # Playback can join a prefetch already several clips ahead.
+                buffered = sum(mp3_duration(file) for group in clips.values() for file in group)
+                with self._lock:
+                    if self._gen == gen:
+                        self._buffered_ms = buffered
             while self._is_current(gen):
                 if index == len(files):
                     if upcoming is None:
@@ -679,7 +697,7 @@ class Player:
                     if state == "error":
                         self._remember_position()
                     self._request = None
-                    self._position = self._jump_ms = 0
+                    self._position = self._jump_ms = self._buffered_ms = 0
                     self._target_ms = self._duration = None
                     self._state = state
                     self._paused = False
@@ -1628,12 +1646,13 @@ class Controller:
 
         def draw(e=None):
             nonlocal last_draw
-            timestamp, duration = self.player.playback_time()
+            timestamp, duration, complete = self.player.seek_range()
             if drag is not None and drag[:2] == (self.player, self.player._gen):
-                timestamp = drag[2]
+                timestamp, duration, complete = drag[2:]
             x, y = track.winfo_width() - pad, track.winfo_height() // 2
-            middle = pad + round((x - pad) * timestamp / duration) if duration else None
-            display = (format_time(timestamp), format_time(duration) if duration else "–:––", x, y, middle)
+            middle = pad + round((x - pad) * min(1, timestamp / duration)) if duration else None
+            length = format_time(duration) + ("" if complete else "+") if duration else "–:––"
+            display = (format_time(timestamp), length, x, y, middle)
             if display == last_draw:
                 return
             if last_draw is None or display[0] != last_draw[0]:
@@ -1651,18 +1670,21 @@ class Controller:
 
         def seek(e, begin=False, release=False):
             nonlocal drag
-            _, duration = self.player.playback_time()
+            _, duration, complete = self.player.seek_range()
             version = (self.player, self.player._gen)
             if not duration or (not begin and (drag is None or drag[:2] != version)):
                 drag = None
                 return
+            if not begin:
+                # Keep the gesture anchored while the next clip arrives.
+                duration, complete = drag[3:]
             fraction = (e.x - pad) / max(1, track.winfo_width() - 2*pad)
-            timestamp = round(duration * min(1, max(0, fraction)))
+            timestamp = min(duration - 1, round(duration * min(1, max(0, fraction))))
             if release:
                 drag = None
                 self.player.seek_to(timestamp)
             else:
-                drag = (*version, timestamp)
+                drag = (*version, timestamp, duration, complete)
             draw()
 
         track.bind("<Configure>", draw)

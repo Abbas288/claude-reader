@@ -8,7 +8,7 @@ The interface, source code and developer documentation are in English. Speech ru
 
 - Hover over the arrow to pick a Windows Terminal tab, or click it to cycle through sources.
 - Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2×. A ring around Play shows progress once the duration is known.
-- Right-click Play to pause, resume or skip without leaving the menu. Click the speed value to reset to 1×. Once the full recording is ready, click or drag the timeline to seek without changing the pause state.
+- Right-click Play to pause, resume or skip without leaving the menu. Click the speed value to reset to 1×. Click or drag the timeline to seek within the available audio, even while paused. A time such as **0:20+** means the first 20 seconds are ready and more audio is coming.
 - Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs or retry an interrupted recording with Play. The player remembers your position for this session. A new answer starts at the beginning.
 - Enable prefetch per source or turn on autoplay for the selected source. In the download column, a clock means preparing, a play symbol means playback can start, a check means ready and an exclamation mark indicates a failure. Hover for details.

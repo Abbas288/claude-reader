@@ -47,6 +47,21 @@ class Placement(unittest.TestCase):
                 frame = m.winfo_children()[0]
                 track = next(w for row in frame.winfo_children() for w in row.winfo_children()
                             if isinstance(w, tk.Canvas))
+                k.player._duration = None
+                k.player._buffered_ms = 20000
+                k._refresh_menu(False)
+                k.root.update_idletasks()
+                self.assertIn("0:20+", [w.cget("text") for w in track.master.winfo_children()
+                                       if isinstance(w, tk.Label)])
+                middle = track.winfo_width()//2
+                track.event_generate("<ButtonPress-1>", x=middle, y=4)
+                k.player._duration = 60000
+                k._refresh_menu(False)
+                track.event_generate("<ButtonRelease-1>", x=middle, y=4)
+                self.assertAlmostEqual(k.player.playback_time()[0], 10000, delta=700)
+                k.player.seek_to(0)
+                k._refresh_menu(False)
+                k.root.update_idletasks()
                 items = track.find_all()
                 self.assertEqual(len(items), 3)
                 with patch.object(tk.Button, "configure", autospec=True) as configure:
