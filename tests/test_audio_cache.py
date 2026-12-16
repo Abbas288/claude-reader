@@ -1,7 +1,58 @@
+import asyncio
+import gc
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from test_support import gui
+from audio_fakes import FakeAudio, gui, hook, wait_until
+
+
+class EngineCache(unittest.TestCase):
+    def setUp(self):
+        gc.collect()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.enterContext(patch.dict(gui, AUDIO_CACHE=root / "cache"))
+        self.enterContext(patch.multiple(hook, TMP=root, LOG_FILE=root / "test.log"))
+        self.request = gui["AudioRequest"]("A", 1, "one two")
+        self.path = gui["AudioCache"](gui["AUDIO_CACHE"])._file(self.request.audio_key)
+        self.player = gui["Player"]()
+        self.addCleanup(self.player.shutdown)
+
+    def test_bad_first_clip_is_never_saved_or_replayed(self):
+        release = threading.Event()
+        calls = []
+
+        async def synthesize(text, path):
+            calls.append(text)
+            if text == "two":
+                while not release.is_set():
+                    await asyncio.sleep(.01)
+            path.write_bytes(text.encode())
+
+        audio = FakeAudio()
+        def mci(command):
+            if command.startswith("open ") and not release.is_set():
+                raise RuntimeError("MCI open failed")
+            return audio.mci(command)
+
+        with patch.multiple(hook, synthesize=synthesize, split_text=str.split, mci=mci):
+            self.player.prefetch({"A": self.request}, {"A"})
+            wait_until(lambda: self.player.prefetch_state(self.request) == "playable")
+            self.player.start_playback(self.request.text, "A", 1)
+            wait_until(lambda: self.player.state == "error")
+            release.set()
+            wait_until(lambda: self.player.prefetch_state(self.request) in ("ready", "error"))
+            self.assertEqual(self.player.prefetch_state(self.request), "error")
+            self.assertFalse(self.path.exists())
+            self.player.start_playback(self.request.text, "A", 1)
+            wait_until(lambda: self.player.state == "playing" and self.path.exists())
+            self.assertEqual(calls.count("one"), 2)
+            self.assertEqual(self.path.read_bytes(), b"onetwo")
+
 
 
 class CacheTests(unittest.TestCase):

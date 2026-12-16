@@ -413,7 +413,11 @@ class Player:
                 states = {}
                 for source, current_item in background.items():
                     job = current_item.audio_key
-                    if job not in audio_jobs or not audio_jobs[job][1].done():
+                    if job in self._invalid_audio:
+                        states[job] = "error"
+                        if completed.get(source) == job:
+                            completed.pop(source)
+                    elif job not in audio_jobs or not audio_jobs[job][1].done():
                         states[job] = "playable" if job in clips and 0 in clips[job][0] else "loading"
                     else:
                         task = audio_jobs[job][1]
@@ -432,8 +436,11 @@ class Player:
                             and task.exception() is None and AudioCache._hash(job[1]) == bookmarks[job[0]][1]):
                         keep.add(job)
                 for job, (directory, task) in list(audio_jobs.items()):
-                    retry = (job == selected and new_playback and task.done()
-                                   and (task.cancelled() or task.exception() is not None or job in self._invalid_audio))
+                    invalid = job in self._invalid_audio
+                    if invalid and not task.done():
+                        task.cancel()
+                    retry = (job == selected and new_playback and
+                             (invalid or task.cancelled() or (task.done() and task.exception() is not None)))
                     if job not in keep or retry:
                         self._invalid_audio.discard(job)
                         if saved_items.get(job[0]) == job:
@@ -645,7 +652,8 @@ class Player:
                 except RuntimeError as error:
                     if "open" in str(error):
                         self._invalid_audio.add(request.audio_key)
-                        AudioCache(AUDIO_CACHE)._file(request.audio_key).unlink(missing_ok=True)
+                        if self._disk_cache:
+                            AudioCache(AUDIO_CACHE)._file(request.audio_key).unlink(missing_ok=True)
                     raise
         except Exception as error:
             if self._is_current(gen):
