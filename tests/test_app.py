@@ -20,7 +20,7 @@ class AppTest(unittest.TestCase):
         self.enterContext(patch.multiple(hook, TMP=self.root / "tmp", LOG_FILE=self.root / "log"))
 
     def test_browser_preserves_claude_audio(self):
-        file = gui["AudioCache"](self.cache)._file(("course", "sample"))
+        file = gui["AudioCache"](self.cache)._file(gui["AudioRequest"]("course", 1, "sample").audio_key)
         file.parent.mkdir(parents=True)
         file.write_bytes(b"audio")
         engine = gui["Player"](web=True)
@@ -61,6 +61,7 @@ class AppTest(unittest.TestCase):
         k.player = gui["Player"]()
         web = k.player
         k.selected = "web-local:1"
+        k.languages = {}
         k._web_players = {k.selected:web}
         k._web_sources = {k.selected:gui["Source"]("Page",self.root/"b",2)}
         k.sources = {**k._web_sources,"course":gui["Source"]("Course",self.root/"a",1)}

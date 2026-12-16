@@ -12,7 +12,7 @@ try {
     & $compiler @common '/out:browser\ReadSelection.exe' 'browser\ReadSelection.cs'
     if ($LASTEXITCODE) { throw 'Browser host build failed.' }
     if ($TestsOnly) { return }
-    python -m PyInstaller --noconfirm --onefile --windowed --name Claude-reader --icon Claude-reader.ico --add-data "Claude-reader.ico:." --add-data "speech_sv.json:." --collect-data edge_tts --version-file version.txt reader_widget.pyw
+    python -m PyInstaller --noconfirm --onefile --windowed --name Claude-reader --icon Claude-reader.ico --add-data "Claude-reader.ico:." --add-data "speech_sv.json:." --add-data "speech_en.json:." --collect-data edge_tts --version-file version.txt reader_widget.pyw
     if ($LASTEXITCODE) { throw 'Application build failed.' }
     Get-Item dist/Claude-reader.exe
 } finally {

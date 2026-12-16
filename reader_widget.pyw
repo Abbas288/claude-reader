@@ -14,6 +14,8 @@ import time
 import tkinter as tk
 from collections import Counter
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from functools import cached_property
 from ctypes import wintypes
 from pathlib import Path
 from queue import SimpleQueue
@@ -41,14 +43,17 @@ if getattr(sys, "frozen", False):
 PREFERENCES = APP_DIR / "reader_preferences.json"
 
 
-class AudioRequest(NamedTuple):
+@dataclass(frozen=True)
+class AudioRequest:
     source: str
     modified_at: float | None
     text: str
+    language: str = "auto"
 
-    @property
+    @cached_property
     def audio_key(self):
-        return self.source, self.text
+        language = reader_hook.detect_language(self.text) if self.language == "auto" else self.language
+        return self.source, self.text, language
 
 
 class AudioCache:
@@ -62,8 +67,10 @@ class AudioCache:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def _file(self, key):
-        source, text = key
-        return self.root / self._hash(source) / (self._hash(reader_paths.CACHE_PREFIX + reader_hook.EDGE_VOICE + "\0" + text) + ".mp3")
+        source, text, language = key
+        prefix = reader_paths.CACHE_PREFIX if language == "sv" else reader_hook.MODELS[language] + ":"
+        identity = prefix + reader_hook.EDGE_VOICES[language] + "\0" + text
+        return self.root / self._hash(source) / (self._hash(identity) + ".mp3")
 
     def load(self, key, target):
         try:
@@ -200,7 +207,7 @@ class Player:
     def source(self):
         return self.status()[1]
 
-    def start_playback(self, text, source, modified_at=None):
+    def start_playback(self, text, source, modified_at=None, language="auto"):
         with self._lock:
             if self._closed:
                 return
@@ -213,8 +220,22 @@ class Player:
             self._gen += 1
             self._paused = False
             self._state, self._source = "loading", source
-            self._request = AudioRequest(source, modified_at, text)
+            self._request = AudioRequest(source, modified_at, text, language)
             self._start_engine()
+
+    def change_language(self, source, language):
+        with self._lock:
+            request = self._request
+            if not request or request.source != source:
+                return
+            updated = replace(request, language=language)
+            if updated.audio_key == request.audio_key:
+                return
+            timestamp, _ = self.playback_time()
+            paused = self._paused
+            self.start_playback(request.text, source, request.modified_at, language)
+            self._paused = paused
+            self._target_ms = timestamp or None
 
     def prefetch(self, requests, cached_sources=()):
         cached_sources = frozenset(cached_sources)
@@ -467,18 +488,18 @@ class Player:
                 ready.set()
                 return files
 
-        source, text = key
+        source, text, language = key
         audio = folder / "response.mp3"
         with self._lock:
             can_load = source in (self._cached_sources or ())
         if can_load and cache.load(key, audio):
             return audio
         try:
-            chunks = reader_hook.split_text(text)
+            chunks = reader_hook.split_text(reader_hook.spoken_words(text, language))
             if not chunks:
                 raise ValueError("No text to read")
             parts = []
-            async with reader_hook.voice_session() as voice:
+            async with reader_hook.voice_session(language) as voice:
                 voice.allow_edge = not source.startswith('web-local:')
                 for index, bit in enumerate(chunks):
                     parts.append(await build_chunk(index, bit))
@@ -519,7 +540,7 @@ class Player:
             file.unlink(missing_ok=True)
             if attempt == 2:
                 if not split_on_failure or len(text) < 100:
-                    raise RuntimeError(f"Speech synthesis failed after three attempts ({reader_hook.EDGE_VOICE}, {type(last_error).__name__})") from last_error
+                    raise RuntimeError(f"Speech synthesis failed after three attempts ({type(last_error).__name__})") from last_error
                 files = []
                 for i, chunk_text in enumerate(reader_hook.split_text(text, (len(text)+1)//2)):
                     chunk_file = file.with_name(f"{file.stem}_{i}.mp3")
@@ -891,6 +912,7 @@ class Controller:
         self._web_requests = {}
         self.terminal_watcher = terminal_watcher
         self.preferences = self.load_preferences()
+        self.languages = self.preferences["languages"]
         self.player.set_speed(self.preferences.get("speed", 1.0))
         self.compact = self.preferences.get("compact") is not False
         self.autoplay = self.preferences.get("autoplay") is True
@@ -938,6 +960,9 @@ class Controller:
 
     def load_preferences(self):
         data = reader_paths.load_preferences(PREFERENCES)
+        languages = data.get("languages")
+        data["languages"] = {key: lang for key, lang in languages.items()
+                             if lang in ("sv", "en")} if isinstance(languages, dict) else {}
         listened = data.get("listened")
         data["listened"] = {k: v for k, v in listened.items() if isinstance(v, (int, float))} if isinstance(listened, dict) else {}
         if not isinstance(data.get("selected"), str):
@@ -946,6 +971,7 @@ class Controller:
 
     def save(self):
         data = {"pos": [self.root.winfo_rootx(), self.root.winfo_rooty()], "selected": self.selected,
+                "languages": {key: lang for key, lang in self.languages.items() if key not in self._web_sources},
                 "listened": {n:t for n,t in self.listened.items() if n not in self._web_sources}, "compact": self.compact,
                 "prefetch_sources": sorted(self.prefetch_sources - self._web_sources.keys()), "autoplay": self.autoplay, "speed": self.player.speed}
         if self._pending_migration:
@@ -1010,6 +1036,7 @@ class Controller:
             engine.shutdown()
         del self._web_sources[key]
         del self._web_requests[key]
+        self.languages.pop(key, None)
         self.prefetch_sources.discard(key)
         self._audio_requests.pop(key, None)
         self.listened.pop(key, None)
@@ -1035,7 +1062,7 @@ class Controller:
     def toggle_autoplay(self):
         enable = not self.autoplay
         if enable:
-            text = "NST will read new responses from the selected window automatically. If NST fails, the remaining clips will be sent to Microsoft for speech synthesis."
+            text = "Piper will read new responses from the selected window automatically. If local speech fails, the remaining clips will be sent to Microsoft for speech synthesis."
             if not messagebox.askyesno("Enable autoplay?", text, parent=self.root):
                 return
         self.autoplay = enable
@@ -1048,7 +1075,7 @@ class Controller:
         if key in self.prefetch_sources:
             self.prefetch_sources.remove(key)
         else:
-            text = f"Responses from {self.names[key]} will be prepared locally with NST. If NST fails, the remaining clips will be sent to Microsoft for speech synthesis."
+            text = f"Responses from {self.names[key]} will be prepared locally with Piper. If local speech fails, the remaining clips will be sent to Microsoft for speech synthesis."
             if not messagebox.askyesno("Prefetch audio for this window?", text, parent=self.menu or self.root):
                 return
             self.prefetch_sources.add(key)
@@ -1131,6 +1158,8 @@ class Controller:
         threading.Thread(target=watch, name="Widget hotkey", daemon=True).start()
 
     def bind_playback_keys(self, window):
+        languages = {"e": "en", "s": "sv", "a": "auto"}
+
         def command(e):
             key_name = e.keysym
             if key_name == "space":
@@ -1142,6 +1171,8 @@ class Controller:
                 self.player.jump_by(-10 if key_name == "Left" else 10)
             elif key_name == "Home":
                 self.player.seek_to(0)
+            elif key_name in languages:
+                self.choose_language(languages[key_name])
             elif key_name in ("plus", "minus", "KP_Add", "KP_Subtract"):
                 step = 1 if key_name in ("plus", "KP_Add") else -1
                 i = SPEEDS.index(self.player.speed)
@@ -1154,7 +1185,7 @@ class Controller:
                 self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty(),
                                 actions=key_name == "F10")
             return "break"
-        for key_name in ("space", "Left", "Right", "Home", "plus", "minus", "KP_Add", "KP_Subtract", "Down", "Shift-F10"):
+        for key_name in ("space", "Left", "Right", "Home", "plus", "minus", "KP_Add", "KP_Subtract", "Down", "Shift-F10", *languages):
             window.bind(f"<{key_name}>", command)
 
     def open_on_hover(self):
@@ -1512,6 +1543,7 @@ class Controller:
                 ("Skip 10 s", "←   →"),
                 ("Go to start", "Home"),
                 ("Speed", "−   +"),
+                ("Auto / Swedish / English", "A   S   E"),
                 ("Select source", "↓   ↑   Enter"),
                 ("Remove selection", "Del in list"),
                 ("All controls", "Shift+F10"),
@@ -1583,6 +1615,24 @@ class Controller:
         track.bind("<ButtonRelease-1>", lambda e: seek(e, release=True))
         return row, draw
 
+    def choose_language(self, language):
+        key = self.selected
+        if key is None or language == self.languages.get(key, "auto"):
+            return
+        if language == "auto":
+            self.languages.pop(key, None)
+        else:
+            self.languages[key] = language
+        if key in self._web_requests:
+            self._web_requests[key] = replace(self._web_requests[key], language=language)
+        if key in self._audio_requests:
+            self._audio_requests[key] = replace(self._audio_requests[key], language=language)
+        self.player.change_language(key, language)
+        self.update_automation()
+        self.save()
+        if self._refresh_menu:
+            self._refresh_menu(False)
+
     def open_playback_menu(self):
         self.set_hover(None)
         menu = tk.Toplevel(self.root, bg="#363636")
@@ -1623,6 +1673,12 @@ class Controller:
         value = tk.Label(row, width=5, bg=bg, fg=fg, font=self.text_font)
         value.grid(row=0, column=2)
         plus = button(row, "+", lambda: change_speed(1), 3)
+        languages = tk.Frame(frame, bg=bg)
+        languages.pack(fill="x", pady=(pad, 0))
+        choices = {}
+        for i, (code, label) in enumerate((("auto", "Auto"), ("sv", "SV"), ("en", "EN"))):
+            languages.columnconfigure(i, weight=1)
+            choices[code] = button(languages, label, lambda lang=code: self.choose_language(lang), i)
         timeline_row, draw_time = self.create_timeline(frame, bg, pad)
         visible = False
 
@@ -1644,6 +1700,10 @@ class Controller:
                                 (plus, self.player.speed < SPEEDS[-1])):
                 b.configure(state="normal" if allowed else "disabled")
             value.configure(text=f"{self.player.speed:g}×")
+            for code, choice in choices.items():
+                selected = code == self.languages.get(self.selected, "auto")
+                choice.configure(bg=fg if selected else panel, fg=bg if selected else fg,
+                                 state="normal" if self.selected else "disabled")
 
         self._refresh_menu = update
         update()
@@ -2203,7 +2263,7 @@ class Controller:
             if text.strip():
                 if key == self.selected:
                     self._read_error = None
-                return AudioRequest(key, mtime, text)
+                return AudioRequest(key, mtime, text, self.languages.get(key, "auto"))
         if key == self.selected:
             self._read_error = key
         return None
@@ -2212,7 +2272,7 @@ class Controller:
         self._pending_autoplay = None
         self._played_version = request.source, request.modified_at
         self.hide_tip()
-        self.player.start_playback(request.text, request.source, request.modified_at)
+        self.player.start_playback(request.text, request.source, request.modified_at, request.language)
 
 
 ACTIVATE = None

@@ -11,16 +11,18 @@ class Keyboard(unittest.TestCase):
         k.player=Mock(speed=1.0)
         k.play_pause=Mock()
         k.choose_speed=Mock()
+        k.choose_language=Mock()
         k.open_menu=Mock()
         k._refresh_menu=k.menu=None
         k.root=Mock()
         bindings={}
         k.root.bind=bindings.__setitem__
         k.bind_playback_keys(k.root)
-        for key in ("space","Left","Right","Home","plus","minus","Down","Shift-F10"):
+        for key in ("space","Left","Right","Home","plus","minus","Down","Shift-F10","e","s","a"):
             self.assertEqual(bindings[f"<{key}>"](SimpleNamespace(keysym=key.split("-")[-1],widget=k.root)),"break")
         k.play_pause.assert_called_once()
         k.player.seek_to.assert_called_once_with(0)
+        self.assertEqual([x.args[0] for x in k.choose_language.call_args_list],["en","sv","auto"])
         self.assertEqual([x.args[0] for x in k.player.jump_by.call_args_list],[-10,10])
         self.assertEqual([x.args[0] for x in k.choose_speed.call_args_list],[1.25,0.75])
         self.assertEqual([x.kwargs["actions"] for x in k.open_menu.call_args_list],[False,True])

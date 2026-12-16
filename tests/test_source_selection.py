@@ -81,6 +81,23 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_menu_language_is_per_source_and_persisted(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.open_playback_menu()
+        def buttons(root):
+            for widget in root.winfo_children():
+                if isinstance(widget, tk.Button):
+                    yield widget
+                yield from buttons(widget)
+        controls = {w.cget("text"): w for w in buttons(k.menu)}
+        controls["EN"].invoke()
+        self.assertEqual(k.read_audio_request(self.other, k.sources[self.other]).language, "en")
+        self.assertEqual(k.read_audio_request(self.demo, k.sources[self.demo]).language, "auto")
+        self.assertEqual(k.load_preferences()["languages"], {self.other: "en"})
+        controls["Auto"].invoke()
+        self.assertEqual(k.load_preferences()["languages"], {})
+
     def setUp(self):
         super().setUp()
         self.start_controller(self.tabs)
@@ -221,7 +238,7 @@ class Autoplay(ControllerTest):
         self.new_response("New response after startup.")
         self.k.player.prefetch_state.return_value = "ready"
         self.k.update_automation()
-        self.k.player.start_playback.assert_called_once_with("New response after startup.", self.demo, self.k.sources[self.demo].modified_at)
+        self.k.player.start_playback.assert_called_once_with("New response after startup.", self.demo, self.k.sources[self.demo].modified_at, "auto")
 
     def test_empty_snapshot_is_valid_initial_state(self):
         watcher = self.start_with_delayed_snapshot()
@@ -263,7 +280,7 @@ class Autoplay(ControllerTest):
         self.new_response("Response after the error.")
         self.k.player.prefetch_state.return_value = "ready"
         self.k.update_automation()
-        self.k.player.start_playback.assert_called_once_with("Response after the error.", self.demo, self.k.sources[self.demo].modified_at)
+        self.k.player.start_playback.assert_called_once_with("Response after the error.", self.demo, self.k.sources[self.demo].modified_at, "auto")
 
     def test_play_icon_shows_synthesis_failure(self):
         self.start_controller(self.tabs)
@@ -284,7 +301,7 @@ class Autoplay(ControllerTest):
         self.k.update_automation()
         self.k.player.start_playback.assert_not_called()
         self.reload_sources()
-        self.k.player.start_playback.assert_called_once_with("Latest version.", self.demo, self.k.sources[self.demo].modified_at)
+        self.k.player.start_playback.assert_called_once_with("Latest version.", self.demo, self.k.sources[self.demo].modified_at, "auto")
 
 
 class Pause(ControllerTest):

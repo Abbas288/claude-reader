@@ -16,7 +16,8 @@ from contextvars import ContextVar
 import terminal_tabs as terminal
 from reader_paths import DATA_DIR, TEXT_DIR
 
-EDGE_VOICE = "sv-SE-SofieNeural"
+MODELS = {"sv": "sv_SE-nst-medium.onnx", "en": "en_US-lessac-medium.onnx"}
+EDGE_VOICES = {"sv": "sv-SE-SofieNeural", "en": "en-US-JennyNeural"}
 APP_DIR = Path(__file__).resolve().parent
 COMMAND_FILE = APP_DIR / "reader.command"
 LOG_FILE = APP_DIR / "reader.log"
@@ -164,13 +165,30 @@ def save_response(payload, text, tab):
 
 # Prepare text for speech.
 
-SPEECH = json.loads(Path(__file__).with_name("speech_sv.json").read_text(encoding="utf-8"))
+SPEECH = {lang: json.loads((APP_DIR / f"speech_{lang}.json").read_text(encoding="utf-8"))
+          for lang in MODELS}
+HINTS = {lang: frozenset(rules["hints"].split()) for lang, rules in SPEECH.items()}
+ABBREVIATIONS = {
+    lang: re.compile(r"\b(?:" + "|".join(map(re.escape, rules["abbreviations"])) + r")(?!\w)", re.I)
+    for lang, rules in SPEECH.items()
+}
 
 
-def _inline_code(m):
+def detect_language(text):
+    """Choose one voice per response. Keep Swedish for ambiguous input."""
+    prose = re.sub(r"`{3}.*?(?:`{3}|\Z)|`[^`\n]*`|https?://\S+", " ", text, flags=re.S)
+    sample = prose[:8000]
+    words = re.findall(r"[a-zåäö]+", sample.casefold())
+    english = sum(word in HINTS["en"] for word in words) + len(ABBREVIATIONS["en"].findall(sample))
+    swedish = sum(word in HINTS["sv"] or bool(re.search("[åäö]", word)) for word in words)
+    swedish += len(ABBREVIATIONS["sv"].findall(sample))
+    return "en" if english > swedish else "sv"
+
+
+def _inline_code(m, rules):
     content = m.group(1).strip()
     if " " in content and re.search(r"[\\/~]|--", content):
-        return SPEECH["inline_command"]
+        return rules["inline_command"]
     if "/" in content or "\\" in content:              # Keep only the file name.
         content = re.split(r"[\\/]", content.rstrip("/\\"))[-1]
     return re.sub(r"^([\w-]+)\.(md|png|svg|py|pyw|sql|json|txt|pdf|html|docx|drawio)$", r"\1", content)
@@ -184,9 +202,10 @@ def _table_row(row):
     return cells[0] + (": " + ", ".join(cells[1:]) if len(cells) > 1 else "")
 
 
-def speech_text(text):
-    """Convert Markdown to natural text for speech."""
-    text = re.sub(r"```.*?```", "\n\n" + SPEECH["code_block"] + "\n\n", text, flags=re.S)
+def prepare_response(text, language):
+    """Strip Markdown, leaving numbers and abbreviations for the selected voice."""
+    rules = SPEECH[language]
+    text = re.sub(r"```.*?```", "\n\n" + rules["code_block"] + "\n\n", text, flags=re.S)
     text = re.sub(r"<!--.*?-->|</?[A-Za-z][\w:-]*(?:\s+[^<>\n]*)?\s*/?>", " ", text, flags=re.S)
     rows = text.splitlines()
     output = []
@@ -214,21 +233,13 @@ def speech_text(text):
             output.append(s)
     text = "\n".join(output)
 
-    text = re.sub(r"`([^`\n]+)`", _inline_code, text)
+    text = re.sub(r"`([^`\n]+)`", lambda m: _inline_code(m, rules), text)
     text = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"https?://\S+", " ", text)
     text = re.sub(r"[A-Za-z]:\\\S+", " ", text)
-    text = re.sub(r"(?<=\d)(?:\*|[ \t]+\*[ \t]+)(?=\d)", " " + SPEECH["times"] + " ", text)
+    text = re.sub(r"(?<=\d)(?:\*|[ \t]+\*[ \t]+)(?=\d)", " × ", text)
     text = re.sub(r"\*{1,3}([^*\n]+)\*{1,3}", r"\1", text)
     text = text.replace("**", "").replace("`", "")
-    comparisons = SPEECH["comparisons"]
-    text = re.sub(r"(?<=\d)\s*([<>]=?)\s*(?=\d)", lambda m: f" {comparisons[m[1]]} ", text)
-    text = re.sub(r"(\d)\s*–\s*(\d)", SPEECH["range"], text)
-    text = re.sub(r"\bs\.\s*(\d)", SPEECH["page"], text)
-    for short, expansion in SPEECH["abbreviations"].items():
-        text = text.replace(short, expansion)
-    for symbol, word in SPEECH["symbols"].items():
-        text = text.replace(symbol, word)
     text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", "", text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r" +([.,:;!?])", r"\1", text)
@@ -242,6 +253,30 @@ def speech_text(text):
     text = "\n".join(rows)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def spoken_words(text, language):
+    rules = SPEECH[language]
+    comparisons = rules["comparisons"]
+    text = re.sub(r"(?<=\d)[ \t]*\*[ \t]*(?=\d)", " " + rules["times"] + " ", text)
+    text = re.sub(r"(?<=\d)\s*([<>]=?)\s*(?=\d)", lambda m: f" {comparisons[m[1]]} ", text)
+    text = re.sub(r"(\d)\s*–\s*(\d)", rules["range"], text)
+    for short, word in rules["pages"].items():
+        text = re.sub(r"\b" + re.escape(short) + r"\s*(?=\d)", word + " ", text)
+    def expand(match):
+        phrase = rules["abbreviations"][match[0].casefold()]
+        return phrase + "." if match.end() == len(text) or text[match.end()] == "\n" else phrase
+
+    text = ABBREVIATIONS[language].sub(expand, text)
+    for symbol, word in rules["symbols"].items():
+        text = text.replace(symbol, word)
+    return re.sub(r" +([.,:;!?])", r"\1", re.sub(r"[ \t]+", " ", text))
+
+
+def speech_text(text, language="auto"):
+    if language == "auto":
+        language = detect_language(text)
+    return spoken_words(prepare_response(text, language), language)
 
 
 def split_text(text, max_length=MAX_CHUNK_LENGTH):
@@ -280,7 +315,9 @@ def split_text(text, max_length=MAX_CHUNK_LENGTH):
 class PiperSession:
     """One Piper process receives a JSON object for each audio clip."""
 
-    def __init__(self):
+    def __init__(self, language="sv"):
+        self.model = MODELS[language]
+        self.edge_voice = EDGE_VOICES[language]
         self.process = None
         self.fallback = False
         self.allow_edge = True
@@ -296,7 +333,7 @@ class PiperSession:
         if self.process is None:
             root = DATA_DIR / "piper-nst" / "piper"
             self.process = await asyncio.create_subprocess_exec(
-                str(root / "piper.exe"), "--model", "../sv_SE-nst-medium.onnx",
+                str(root / "piper.exe"), "--model", "../" + self.model,
                 "--espeak_data", "espeak-ng-data", "--json-input", "--output_dir", ".",
                 cwd=root, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -323,8 +360,8 @@ class PiperSession:
 
 
 @asynccontextmanager
-async def voice_session():
-    session = PiperSession()
+async def voice_session(language="sv"):
+    session = PiperSession(language)
     token = _voice_session.set(session)
     try:
         yield session
@@ -333,15 +370,15 @@ async def voice_session():
         await session.close()
 
 
-async def edge_speech(text, mp3):
+async def edge_speech(text, mp3, voice):
     import edge_tts
-    await edge_tts.Communicate(text, EDGE_VOICE, max_retries=0).save(str(mp3))
+    await edge_tts.Communicate(text, voice, max_retries=0).save(str(mp3))
 
 
 async def synthesize(text, mp3):
     session = _voice_session.get()
     if session is None:
-        async with voice_session():
+        async with voice_session(detect_language(text)):
             return await synthesize(text, mp3)
     if not session.fallback:
         try:
@@ -352,7 +389,7 @@ async def synthesize(text, mp3):
                 raise RuntimeError('Local speech failed. Cloud fallback is off for this selection.')
             session.fallback = True
             await session.close()
-    await edge_speech(text, mp3)
+    await edge_speech(text, mp3, session.edge_voice)
 
 
 def mci(command):
@@ -401,7 +438,7 @@ def main():
     if args and args[0] in ("--preview", "--visa"):
         sys.stdout.buffer.write((speech_text(text) + "\n").encode("utf-8"))
         return
-    text = speech_text(text)
+    text = prepare_response(text, detect_language(text))
     if not text:
         return
     save_response(payload, text, terminal.current_tab())

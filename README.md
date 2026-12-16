@@ -1,21 +1,22 @@
 # Claude Reader
 
-A compact Windows player that reads Claude Code responses and selected browser text aloud in Swedish. The floating controls stay above other windows. Playback starts as soon as the first audio clip is ready.
+A compact Windows player that reads Claude Code responses and selected browser text aloud in Swedish and English. The floating controls stay above other windows. Playback starts as soon as the first audio clip is ready.
 
-The interface, source code and developer documentation are in English. Swedish speech rules are stored in `speech_sv.json`. This is an independent community project.
+The interface, source code and developer documentation are in English. Speech rules live in `speech_sv.json` and `speech_en.json`. This is an independent community project.
 
 ## What you can do
 
 - Hover over the arrow to pick a Windows Terminal tab, or click it to cycle through sources.
 - Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2×.
 - Right-click Play to see elapsed time. Once the full recording is ready, click or drag the timeline to seek without changing the pause state.
+- Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs and press Play to continue the same answer. The player remembers your position for this session. A new answer starts at the beginning.
 - Enable prefetch per source or turn on autoplay for the selected source.
 - Select text in Edge or Chrome and choose **Read selection**. Return to the previous source to resume paused audio.
 
 ## Privacy and voices
 
-The default voice is Swedish NST through Piper on your computer. If synthesis fails for a Claude response, the app sends the failed clip and remaining clips to Microsoft through edge-tts. This also applies to background prefetch and autoplay. For browser selections, Microsoft fallback is **off by default** and can be enabled in the extension settings.
+Piper runs locally with NST for Swedish and Lessac for US English. If local synthesis fails for a Claude response, including when its model is missing, the app sends the failed clip and remaining clips to Microsoft through edge-tts (Sofie for Swedish, Jenny for English). This also applies to background prefetch and autoplay. For browser selections, Microsoft fallback is **off by default** and can be enabled in the extension settings.
 
 The Claude Code Stop hook reads the latest answer and may read the session transcript locally. It writes plain text under `%USERPROFILE%\Desktop\Claude Reader`. The app stores preferences, logs and tab associations under `%USERPROFILE%\.claude\hooks`. Prefetched audio and the temporary browser queue live under `%LOCALAPPDATA%\Claude Reader`. The browser extension passes the selection and page title through a Windows Native Messaging host. The widget removes a queued file when it receives it.
 
@@ -36,7 +37,7 @@ The build produces `dist\Claude-reader.exe`, `TerminalBridge.exe` and `browser\R
 
 ## Set up local speech
 
-Download [Piper for Windows x64, release 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2) and the two [Swedish NST medium model files](https://huggingface.co/rhasspy/piper-voices/tree/main/sv/sv_SE/nst/medium). Keep the DLLs and language data from the Piper archive alongside the executable.
+Download [Piper for Windows x64, release 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2). Download both the `.onnx` model and `.onnx.json` configuration for [Swedish NST medium](https://huggingface.co/rhasspy/piper-voices/tree/main/sv/sv_SE/nst/medium) and [US English Lessac medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). Keep the DLLs and language data from the Piper archive alongside the executable.
 
 ```text
 %LOCALAPPDATA%\Claude Reader\piper-nst\
@@ -46,6 +47,8 @@ Download [Piper for Windows x64, release 2023.11.14-2](https://github.com/rhassp
     ...
   sv_SE-nst-medium.onnx
   sv_SE-nst-medium.onnx.json
+  en_US-lessac-medium.onnx
+  en_US-lessac-medium.onnx.json
 ```
 
 ## Install the player
@@ -57,11 +60,13 @@ $app = Join-Path $env:LOCALAPPDATA 'Claude Reader\app'
 $hooks = Join-Path $env:USERPROFILE '.claude\hooks'
 New-Item -ItemType Directory -Force -Path $app,$hooks | Out-Null
 Copy-Item dist\Claude-reader.exe -Destination $app
-Copy-Item reader_hook.py,reader_paths.py,speech_sv.json,terminal_tabs.py,TerminalBridge.exe -Destination $hooks
+Copy-Item reader_hook.py,reader_paths.py,speech_sv.json,speech_en.json,terminal_tabs.py,TerminalBridge.exe -Destination $hooks
 Start-Process (Join-Path $app 'Claude-reader.exe')
 ```
 
 ### Updating an existing installation
+
+For version 1.3, place both Lessac files beside your existing NST model. Copy both speech rule files with the updated hook. Old text files may already contain expanded Swedish abbreviations. New responses are formatted for speech when the player chooses a voice.
 
 Close the player and back up the existing app and hook files first. When upgrading from version 1.1 or earlier, keep the original app directory under `%LOCALAPPDATA%\Claude-uppläsning` and replace the executable there. Copy the hook files listed above. Update the Stop hook and any stop shortcut to use `reader_hook.py`. If you have a separate desktop copy, replace that executable too.
 
@@ -107,6 +112,7 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | Space | Play or pause |
 | ← / → | Back or forward ten seconds |
 | Home | Return to the start of the current recording |
+| A / S / E | Automatic language detection / Swedish / English |
 | − / + | Change speed |
 | ↓, ↑, Enter | Open the source list, navigate and select |
 | Delete | Remove the focused browser selection in the source list |

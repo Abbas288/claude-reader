@@ -17,7 +17,9 @@
     ">=": "minst"
   },
   "range": "\\1 till \\2",
-  "page": "sidan \\1",
+  "pages": {
+    "s.": "sidan"
+  },
   "symbols": {
     "→": " till ",
     "≥": " minst ",
@@ -27,5 +29,6 @@
     "—": ", ",
     "Σ": " summan av ",
     "…": "..."
-  }
+  },
+  "hints": "alla allt alltid andra att av bara bli blir bra dag den denna dess det detta dig din ditt du där då efter eller en ett fick fil filer finns från fungerar för gör göra ha han har hej hela hon hur här inte jag just kan kommer kort kunde läs läsa man med men mer mig min mitt mycket måste nej nu när något och också om oss på samma sedan senaste ser sida sig sin sista ska skulle som språk steg svar svensk svenska så tack text texten till två upp ut vad var vara vi vilken vill vore världen vår är över"
 }

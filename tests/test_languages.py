@@ -1,0 +1,91 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from test_support import gui
+
+hook = gui["reader_hook"]
+AudioRequest = gui["AudioRequest"]
+
+
+class Languages(unittest.TestCase):
+    def test_auto_uses_prose_instead_of_code(self):
+        examples = [
+            ("Hello world!", "en"),
+            ("I love reading.", "en"),
+            ("I am ready.", "en"),
+            ("E.g. 3 × 5.", "en"),
+            ("Machine learning and artificial intelligence", "en"),
+            ("I dag har vi en ny app.", "sv"),
+            ("Hej! Här är ett kort test av den nya appen.", "sv"),
+            ("Good morning, how are you today?", "en"),
+            ("Read this article about the Swedish city of Malmö.", "en"),
+            ("The answer is here.\n```\n" + "det är bra " * 80 + "\n```", "en"),
+            ("Hej världen!", "sv"),
+            ("Jag har fixat en bugg i Windows Terminal.", "sv"),
+            ("Det fungerar.\n```\n" + "this is the solution " * 80 + "\n```", "sv"),
+            ("42", "sv"),
+        ]
+        for text, expected in examples:
+            with self.subTest(sample=text[:24]):
+                self.assertEqual(hook.detect_language(text), expected)
+
+    def test_english_speech_rules(self):
+        self.assertEqual(hook.speech_text("Read pp. 2–5, e.g. 3 × 4 ≥ 5."),
+                         "Read pages 2 to 5, for example 3 times 4 at least 5.")
+        self.assertEqual(hook.speech_text("The example is below.\n```python\nprint(7)\n```"),
+                         "The example is below.\n\nThe code example is in the text.")
+        self.assertEqual(hook.speech_text("3 * 5", "en"), "3 times 5.")
+        self.assertEqual(hook.speech_text("3 * 5"), "3 gånger 5.")
+        self.assertEqual(hook.speech_text("E.g. 3 × 5."), "for example 3 times 5.")
+        self.assertEqual(hook.speech_text("Read the articles, books, etc."), "Read the articles, books, and so on.")
+
+    def test_voice_override_applies_after_hook_cleaning(self):
+        stored = hook.prepare_response("**3 * 4**", "sv")
+        self.assertEqual(hook.spoken_words(stored, "en"), "3 times 4.")
+        self.assertEqual(hook.spoken_words(stored, "sv"), "3 gånger 4.")
+
+    def test_cache_separates_voices_but_reuses_matching_auto_audio(self):
+        cache = gui["AudioCache"](Path("test"))
+        auto = AudioRequest("A", 1, "Hello world!")
+        english = AudioRequest("A", 1, auto.text, "en")
+        swedish = AudioRequest("A", 1, auto.text, "sv")
+        self.assertEqual(auto.audio_key, english.audio_key)
+        self.assertNotEqual(auto.audio_key, swedish.audio_key)
+        self.assertNotEqual(cache._file(auto.audio_key), cache._file(swedish.audio_key))
+
+    def test_switch_voice_preserves_pause_and_position(self):
+        player = gui["Player"]()
+        with patch.object(player, "_start_engine"):
+            player.start_playback("Hello world!", "A", 1)
+            player.toggle_pause()
+            player.seek_to(1100)
+            player.change_language("A", "sv")
+            self.assertEqual(player.state, "paused")
+            self.assertEqual(player.playback_time()[0], 1100)
+            self.assertEqual(player._request.audio_key[-1], "sv")
+
+
+class EnglishVoice(unittest.IsolatedAsyncioTestCase):
+    async def test_local_english_voice_and_fallback(self):
+        with patch.object(hook.PiperSession, "write_clip", new_callable=AsyncMock,
+                          side_effect=RuntimeError()), patch.object(hook, "edge_speech", new_callable=AsyncMock) as edge:
+            async with hook.voice_session("en") as session:
+                self.assertEqual(session.model, "en_US-lessac-medium.onnx")
+                await hook.synthesize("Hello world", Path("test.mp3"))
+            self.assertEqual(edge.await_args.args[2], "en-US-JennyNeural")
+
+    async def test_private_english_selection_uses_local_speech_only(self):
+        request = AudioRequest("web-local:test", 1, "The result is 6 × 3.")
+        player = gui["Player"](web=True)
+        player._request = request
+        with tempfile.TemporaryDirectory() as folder, patch.object(hook, "log"), patch.object(
+                hook.PiperSession, "write_clip", new_callable=AsyncMock, side_effect=RuntimeError()) as local, patch.object(
+                hook, "edge_speech", new_callable=AsyncMock) as edge:
+            with self.assertRaises(RuntimeError):
+                await player._build_audio(request.audio_key, Path(folder),
+                    gui["SynthesisSlots"](player._selected_audio_key), None, {}, asyncio.Event())
+            self.assertEqual(local.await_args.args[0], "The result is 6 times 3.")
+            edge.assert_not_awaited()
