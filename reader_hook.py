@@ -17,6 +17,8 @@ from reader_paths import DATA_DIR, TEXT_DIR
 
 MODELS = {"sv": "sv_SE-nst-medium.onnx", "en": "en_US-lessac-medium.onnx"}
 EDGE_VOICES = {"sv": "sv-SE-SofieNeural", "en": "en-US-JennyNeural"}
+# The models already produce their own pauses. Piper adds this much extra silence.
+SENTENCE_SILENCE = {"sv": 0.08, "en": 0.05}
 APP_DIR = Path(__file__).resolve().parent
 COMMAND_FILE = APP_DIR / "reader.command"
 LOG_FILE = APP_DIR / "reader.log"
@@ -314,6 +316,7 @@ class PiperSession:
 
     def __init__(self, language="sv"):
         self.model = MODELS[language]
+        self.sentence_silence = SENTENCE_SILENCE[language]
         self.edge_voice = EDGE_VOICES[language]
         self.process = None
         self.fallback = False
@@ -331,6 +334,7 @@ class PiperSession:
             root = DATA_DIR / "piper-nst" / "piper"
             self.process = await asyncio.create_subprocess_exec(
                 str(root / "piper.exe"), "--model", "../" + self.model,
+                "--sentence_silence", str(self.sentence_silence),
                 "--espeak_data", "espeak-ng-data", "--json-input", "--output_dir", ".",
                 cwd=root, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)

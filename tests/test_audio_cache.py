@@ -70,6 +70,14 @@ class EngineCache(unittest.TestCase):
 
 
 class CacheTests(unittest.TestCase):
+    def test_recordings_with_old_sentence_pauses_are_not_reused(self):
+        cache = gui["AudioCache"](Path("test"))
+        for lang in ("sv", "en"):
+            key = ("A", "Sample.", lang)
+            prefix = gui["reader_paths"].CACHE_PREFIX if lang == "sv" else hook.MODELS[lang] + ":"
+            previous = cache._hash(prefix + hook.EDGE_VOICES[lang] + "\0" + key[1])
+            self.assertNotEqual(cache._file(key).stem, previous)
+
     def test_unreadable_cache_does_not_stop_widget(self):
         cache = Mock()
         cache.is_dir.return_value = True

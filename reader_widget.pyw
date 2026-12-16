@@ -69,7 +69,8 @@ class AudioCache:
     def _file(self, key):
         source, text, language = key
         prefix = reader_paths.CACHE_PREFIX if language == "sv" else reader_hook.MODELS[language] + ":"
-        identity = prefix + reader_hook.EDGE_VOICES[language] + "\0" + text
+        timing = reader_hook.SENTENCE_SILENCE[language]
+        identity = f"{prefix}{reader_hook.EDGE_VOICES[language]}:{timing}\0{text}"
         return self.root / self._hash(source) / (self._hash(identity) + ".mp3")
 
     def load(self, key, target):

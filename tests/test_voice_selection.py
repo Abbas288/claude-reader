@@ -9,6 +9,19 @@ h = gui["reader_hook"]
 
 
 class SpeechStartup(unittest.IsolatedAsyncioTestCase):
+    async def test_local_voices_keep_short_sentence_breaks_without_speeding_up(self):
+        for language in ("sv", "en"):
+            session = h.PiperSession(language)
+            with self.subTest(language=language), patch.object(
+                    h.asyncio, "create_subprocess_exec", side_effect=OSError("test stop")) as spawn:
+                with self.assertRaises(OSError):
+                    await session.write_clip("Sample.", Path("sample.mp3"))
+                args = spawn.await_args.args
+                self.assertIn("--sentence_silence", args)
+                silence = float(args[args.index("--sentence_silence") + 1])
+                self.assertTrue(0 < silence <= .1)
+                self.assertNotIn("--length_scale", args)
+
     async def test_local_playback_does_not_load_network_libraries(self):
         async def local_clip(text, file):
             file.write_bytes(b"local")
