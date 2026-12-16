@@ -3,6 +3,18 @@ import reader_hook as hook
 
 
 class InitialClip(unittest.TestCase):
+    def test_keep_short_sentence_endings_with_their_sentence(self):
+        examples = (
+            "Under vår promenad genom den gamla stadsdelen berättade guiden om flera av de vackra husen som fortfarande står kvar längs den smala gatan där hennes familj bodde när hon var liten i början av sextiotalet.",
+            "On a sunny afternoon the guide led us down the old street where her parents used to live and explained how the buildings had changed since the town opened its new railway station in the early sixties.",
+        )
+        for sentence in examples:
+            with self.subTest(sentence=sentence[:10]):
+                self.assertEqual(hook.split_text(sentence), [sentence])
+                more = sentence + " More text." * 40
+                self.assertEqual(hook.split_text(more)[0], sentence)
+                self.assertLessEqual(max(map(len, hook.split_text(sentence, 180))), 180)
+
     def test_short_greeting_borrows_a_clause_from_a_long_sentence(self):
         greeting = ("Hi. The new reader can use two different languages on this computer, "
                     "and when the next part of your article is particularly long,")

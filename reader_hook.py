@@ -300,19 +300,25 @@ def split_text(text, max_length=MAX_CHUNK_LENGTH):
         if len(text) - start <= limit:
             chunks.append(text[start:])
             break
-        window = text[start:start + limit + 1]
-        # A tiny introductory sentence cannot cover synthesis of the next clip.
-        for pattern in (r"""[.!?…]["'”’»)\]}]* """, r'[,;:–—] '):
-            cut = max((m.end() - 1 for m in re.finditer(pattern, window)), default=0)
-            if cut >= limit / 2:
-                break
+        # A few extra words can complete a sentence without a mid-phrase restart.
+        extended = min(limit + 32, max_length)
+        window = text[start:start + extended + 1]
+        ends = [m.end() - 1 for m in re.finditer(r"""[.!?…]["'”’»)\]}]* """, window)
+                if m.end() - 1 >= limit / 2]
+        if len(window) <= extended:
+            ends.append(len(window))
+        if ends:
+            cut = max((end for end in ends if end <= limit), default=ends[0])
         else:
+            window = window[:limit + 1]
+            cut = max((m.end() - 1 for m in re.finditer(r"[,;:–—] ", window)), default=0)
+        if cut < limit / 2:
             cut = window.rfind(" ")
             if cut <= 0:
                 cut = limit
         chunks.append(window[:cut])
         start += cut
-        if text[start] == " ":
+        if start < len(text) and text[start] == " ":
             start += 1
     return chunks
 
