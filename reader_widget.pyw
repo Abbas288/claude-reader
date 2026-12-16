@@ -453,7 +453,11 @@ class Player:
                     cache.clean(cached_sources)
                     saved_items = {n: job for n, job in saved_items.items() if n in cached_sources}
                     previous_cache_selection = cached_sources
-                if self._disk_cache and new_playback and selected is not None and request.source not in background:
+                # Natural completion keeps a replay. Stop and source changes
+                # advance the generation and release the temporary selection.
+                if new_playback and not self._disk_cache:
+                    last_manual = None
+                if new_playback and selected is not None and request.source not in background:
                     last_manual = selected
                 if last_manual is not None and last_manual != selected:
                     entry = audio_jobs.get(last_manual)
@@ -1177,6 +1181,8 @@ class Controller:
                     self.player.toggle_pause()
                 new_item.set_speed(self.player.speed)
                 self.player = new_item
+            elif web:
+                self.player.leave_source()
             if self.player.source not in (None, name):
                 self.player.leave_source()
             self.selected = name
@@ -1196,7 +1202,7 @@ class Controller:
             if not self._web_sources:
                 self._web_player.shutdown()
                 self._web_player = None
-            elif self._web_player.source == key:
+            elif self.selected == key or self._web_player.source == key:
                 self._web_player.stop()
         self.languages.pop(key, None)
         self.prefetch_sources.discard(key)

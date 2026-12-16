@@ -6,10 +6,28 @@ import asyncio
 from pathlib import Path
 from unittest.mock import patch, Mock
 
-from audio_fakes import gui, hook, wait_until
+from audio_fakes import FakeAudio, gui, hook, wait_until
 
 
 class AppTest(unittest.TestCase):
+    def test_replay_selection_reuses_audio_until_leaving(self):
+        player = gui["Player"](web=True)
+        audio = FakeAudio()
+        audio.allow_finish.set()
+        with patch.multiple(hook, mci=audio.mci, synthesize=audio.synthesis):
+            try:
+                for count in (1, 2):
+                    player.start_playback("Sample text.", "web-local:x", 1)
+                    wait_until(lambda: player.state == "idle" and len(audio.played) == count)
+                self.assertEqual(len(audio.parts), 1)
+                file = audio.played[0][0]
+                self.assertTrue(file.exists())
+                player.leave_source()
+                wait_until(lambda: not file.exists())
+                self.assertFalse(self.cache.exists())
+            finally:
+                player.shutdown()
+
     def test_leaving_a_web_selection_cancels_audio_and_removes_files(self):
         player = gui["Player"](web=True)
         started = threading.Event()
