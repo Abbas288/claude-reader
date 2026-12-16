@@ -465,7 +465,13 @@ class Player:
                         directory = Path(tempfile.mkdtemp(dir=folder))
                         clips[job] = ({}, asyncio.Event())
                         parts, ready = clips[job]
-                        task = asyncio.create_task(self._build_audio(job, directory, slots, cache, parts, ready))
+                        audio = directory / "response.mp3"
+                        if self._disk_cache and job[0] in cached_sources and cache.load(job, audio):
+                            saved_items[job[0]] = job
+                            task = asyncio.get_running_loop().create_future()
+                            task.set_result(audio)
+                        else:
+                            task = asyncio.create_task(self._build_audio(job, directory, slots, parts, ready))
                         task.add_done_callback(lambda _, signal=ready: signal.set())
                         task.add_done_callback(lambda _: signal.set())
                         audio_jobs[job] = (directory, task)
@@ -484,7 +490,7 @@ class Player:
             with self._lock:
                 self._wakeup = None
 
-    async def _build_audio(self, key, folder, slots, cache, clips, ready):
+    async def _build_audio(self, key, folder, slots, clips, ready):
         async def build_chunk(index, chunk_text):
             async with slots.slot(key):
                 with self._lock:
@@ -503,10 +509,6 @@ class Player:
 
         source, text, language = key
         audio = folder / "response.mp3"
-        with self._lock:
-            can_load = source in (self._cached_sources or ())
-        if can_load and cache.load(key, audio):
-            return audio
         try:
             chunks = reader_hook.split_text(reader_hook.spoken_words(text, language))
             if not chunks:

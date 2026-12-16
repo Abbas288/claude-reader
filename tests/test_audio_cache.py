@@ -22,6 +22,20 @@ class EngineCache(unittest.TestCase):
         self.player = gui["Player"]()
         self.addCleanup(self.player.shutdown)
 
+    def test_cache_hit_skips_synthesis_and_disk_rewrite(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(b"already prepared")
+        audio = FakeAudio()
+        with patch.object(hook, "synthesize") as synthesize, patch.object(
+                gui["AudioCache"], "save") as save, patch.object(hook, "mci", audio.mci):
+            self.player.prefetch({"A": self.request}, {"A"})
+            wait_until(lambda: self.player.prefetch_state(self.request) == "ready")
+            self.player.start_playback(self.request.text, "A", 1)
+            wait_until(lambda: self.player.state == "playing")
+            self.assertEqual(audio.played[0][1], b"already prepared")
+            synthesize.assert_not_called()
+            save.assert_not_called()
+
     def test_bad_first_clip_is_never_saved_or_replayed(self):
         release = threading.Event()
         calls = []

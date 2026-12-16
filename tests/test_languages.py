@@ -86,6 +86,6 @@ class EnglishVoice(unittest.IsolatedAsyncioTestCase):
                 hook, "edge_speech", new_callable=AsyncMock) as edge:
             with self.assertRaises(RuntimeError):
                 await player._build_audio(request.audio_key, Path(folder),
-                    gui["SynthesisSlots"](player._selected_audio_key), None, {}, asyncio.Event())
+                    gui["SynthesisSlots"](player._selected_audio_key), {}, asyncio.Event())
             self.assertEqual(local.await_args.args[0], "The result is 6 times 3.")
             edge.assert_not_awaited()
