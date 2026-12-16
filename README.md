@@ -112,8 +112,10 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | Space | Play or pause |
 | ← / → | Back or forward ten seconds |
 | Home | Return to the start of the current recording |
+| End | Stop playback and clear the current position |
 | A / S / E | Automatic language detection / Swedish / English |
 | − / + | Change speed |
+| 0 | Reset speed to 1× |
 | ↓, ↑, Enter | Open the source list, navigate and select |
 | Delete | Remove the focused browser selection in the source list |
 | Shift+F10 | Open all controls |

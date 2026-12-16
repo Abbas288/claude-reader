@@ -1172,21 +1172,25 @@ class Controller:
                 self.player.jump_by(-10 if key_name == "Left" else 10)
             elif key_name == "Home":
                 self.player.seek_to(0)
+            elif key_name == "End":
+                self.stop_playback()
             elif key_name in languages:
                 self.choose_language(languages[key_name])
+            elif key_name in ("0", "KP_0"):
+                self.choose_speed(1.0)
             elif key_name in ("plus", "minus", "KP_Add", "KP_Subtract"):
-                step = 1 if key_name in ("plus", "KP_Add") else -1
-                i = SPEEDS.index(self.player.speed)
-                self.choose_speed(SPEEDS[max(0, min(len(SPEEDS)-1, i+step))])
-                if self._refresh_menu:
-                    self._refresh_menu(False)
+                self.step_speed(1 if key_name in ("plus", "KP_Add") else -1)
             else:
                 if self.menu is not None:
                     self.close_menu(self.menu)
                 self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty(),
                                 actions=key_name == "F10")
+                return "break"
+            if self._refresh_menu:
+                self._refresh_menu(False)
             return "break"
-        for key_name in ("space", "Left", "Right", "Home", "plus", "minus", "KP_Add", "KP_Subtract", "Down", "Shift-F10", *languages):
+        for key_name in ("space", "Left", "Right", "Home", "End", "plus", "minus", "KP_Add",
+                         "KP_Subtract", "Key-0", "KP_0", "Down", "Shift-F10", *languages):
             window.bind(f"<{key_name}>", command)
 
     def open_on_hover(self):
@@ -1199,7 +1203,7 @@ class Controller:
         state, source = self.player.status()
         prepared = self.player.prefetch_state(self._audio_requests.get(self.selected))
         if name == "stop":
-            return "Stop playback (Ctrl+Alt+Q)"
+            return "Stop playback · End in player"
         if self._read_error == self.selected and self.selected:
             return "Could not read the response. Click to retry."
         if self.has_response():
@@ -1544,11 +1548,12 @@ class Controller:
                 ("Skip 10 s", "←   →"),
                 ("Go to start", "Home"),
                 ("Speed", "−   +"),
+                ("Reset to 1×", "0"),
                 ("Auto / Swedish / English", "A   S   E"),
                 ("Select source", "↓   ↑   Enter"),
                 ("Remove selection", "Del in list"),
                 ("All controls", "Shift+F10"),
-                ("Stop", "Ctrl+Alt+Q"),
+                ("Stop", "End"),
                 ("Close menu", "Esc")), 1):
             tk.Label(frame, text=name, bg=bg, fg="#c8c8c8", font=self.text_font).grid(
                 row=i, column=0, sticky="w", padx=(0, pad*2), pady=1)
@@ -1684,10 +1689,11 @@ class Controller:
         forward = button(0, 2, "+10 s", lambda: self.player.jump_by(10))
 
         def change_speed(step):
-            i = SPEEDS.index(self.player.speed) + step if step else SPEEDS.index(1.0)
-            if 0 <= i < len(SPEEDS):
-                self.choose_speed(SPEEDS[i])
-                update()
+            if step:
+                self.step_speed(step)
+            else:
+                self.choose_speed(1.0)
+            update()
         minus = button(1, 0, "−", lambda: change_speed(-1))
         value = button(1, 1, "1.25×", lambda: change_speed(0))
         controls.columnconfigure(1, minsize=max(round(46*self.scale), value.winfo_reqwidth()))
@@ -2199,6 +2205,11 @@ class Controller:
         if e.delta and self.button_at(e.x, e.y) == "play":
             self.player.jump_by(10 if e.delta > 0 else -10)
             return "break"
+
+    def step_speed(self, step):
+        index = SPEEDS.index(self.player.speed) + step
+        if 0 <= index < len(SPEEDS):
+            self.choose_speed(SPEEDS[index])
 
     def choose_speed(self, speed):
         self.player.set_speed(speed)
