@@ -13,8 +13,11 @@ The interface, source code and developer documentation are in English. Speech ru
 - Switch Claude tabs or quit and reopen the player. Press Play to resume one of the last 16 unfinished Claude responses. Bookmarks store a source ID, timestamp, text hash and playback position. A changed answer starts at the beginning. Browser positions last only until you quit.
 - Enable prefetch per source or turn on autoplay for the selected source. In the download column, a clock means preparing, a play symbol means playback can start, a check means ready and an exclamation mark indicates a failure. Hover for details.
 - Select text in Edge or Chrome and choose **Read selection**. Return to the previous source to resume paused audio.
+- Copy text from any app, press **Ctrl+Alt+U**, then **Ctrl+V**. The clipboard button in the full menu does the same. Each paste replaces the previous Clipboard selection. Empty or oversized pastes leave playback alone.
 
 ## Privacy and voices
+
+The player reads the clipboard only when you request it. Clipboard text (up to 200,000 characters) uses local speech only, even when Microsoft fallback is enabled in the browser. The player keeps the selection in memory and uses temporary audio files. Delete it from the source list or quit to clear it.
 
 Piper runs locally with NST for Swedish and Lessac for US English. The player can keep one local voice loaded for 30 seconds after a Claude response to speed up the next one. Browser selections use separate processes that close after synthesis.
 
@@ -114,6 +117,7 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | Key | Action |
 | --- | --- |
 | Space | Play or pause |
+| Ctrl+V | Read copied text locally |
 | ← / → | Back or forward ten seconds |
 | Home | Return to the start of the current recording |
 | End | Stop playback and clear the current position |

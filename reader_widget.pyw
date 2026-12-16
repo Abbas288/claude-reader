@@ -41,6 +41,8 @@ if getattr(sys, "frozen", False):
     terminal.SESSIONS = reader_paths.session_dir(APP_DIR)
 
 PREFERENCES = APP_DIR / "reader_preferences.json"
+SELECTION_LIMIT = 200_000
+CLIPBOARD_KEY = "web-local:clipboard"
 
 
 @dataclass(frozen=True)
@@ -899,7 +901,7 @@ class Player:
 
 class Source(NamedTuple):
     name: str
-    file: Path
+    file: Path | None
     modified_at: float
     previous_key: str | None = None
     file_id: int = 0
@@ -1348,6 +1350,7 @@ class Controller:
         for key_name in ("space", "Left", "Right", "Home", "End", "plus", "minus", "KP_Add",
                          "KP_Subtract", "Key-0", "KP_0", "Down", "Shift-F10", *languages):
             window.bind(f"<{key_name}>", command)
+        window.bind("<Control-v>", self.paste_selection)
 
     def open_on_hover(self):
         self._tooltip_timer = None
@@ -1617,7 +1620,7 @@ class Controller:
             data = json.loads(file.read_text(encoding="utf-8"))
             text = data["text"]
             title = " ".join(data.get("title", data.get("titel")).split())
-            if not isinstance(text, str) or not text.strip() or len(text) > 200000:
+            if not isinstance(text, str) or not text.strip() or len(text) > SELECTION_LIMIT:
                 raise ValueError()
             cloud = data.get("sofie") is True
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -1627,6 +1630,32 @@ class Controller:
             return
         file.unlink(missing_ok=True)
         key = ("web-sofie:" if cloud else "web-local:") + file.stem
+        self.read_selection(key, title, text, file)
+
+    def paste_selection(self, event=None):
+        try:
+            text = self.root.clipboard_get()
+        except (tk.TclError, UnicodeError):
+            text = ""
+        if not text.strip() or len(text) > SELECTION_LIMIT:
+            if self.menu is None:
+                self.open_playback_menu()
+            message = "Copy less text" if len(text) > SELECTION_LIMIT else "Copy text first"
+            note = tk.Label(self.menu, text=message, bg="#242424", fg="white", font=self.text_font)
+            note.place(relx=.5, rely=.5, anchor="center", relwidth=.94)
+            self.menu.after(1600, note.destroy)
+            return "break"
+        self.read_selection(CLIPBOARD_KEY, "Clipboard", text)
+        if self._refresh_menu:
+            self._refresh_menu(True)
+        return "break"
+
+    def read_selection(self, key, title, text, file=None):
+        if key in self._web_sources:
+            self._web_player.forget_position(key)
+            self.languages.pop(key, None)
+            self._audio_requests.pop(key, None)
+            self.listened.pop(key, None)
         timestamp = time.time()
         name = (title[:29].rstrip() + "…") if len(title) > 30 else title or "Web page"
         self._web_sources[key] = Source(name, file, timestamp)
@@ -1635,7 +1664,11 @@ class Controller:
         # The default selection may already point to the first source.
         if self.selected == key and self.player is not self._web_player:
             self.selected = None
-        self.switch_source(key)
+        if self.selected == key:
+            self.reset_autoplay()
+            self.update_automation()
+        else:
+            self.switch_source(key)
         self.play_request(self._web_requests[key])
 
     def update(self):
@@ -1714,6 +1747,7 @@ class Controller:
                   ).grid(row=0, column=1, sticky="e")
         for i, (name, key_name) in enumerate((
                 ("Open player", "Ctrl+Alt+U"),
+                ("Read clipboard locally", "Ctrl+V"),
                 ("Play / pause", "Space"),
                 ("Skip 10 s", "←   →"),
                 ("Go to start", "Home"),
@@ -2215,7 +2249,7 @@ class Controller:
         if actions:
             icons["selected"] = tk.PhotoImage(master=menu, data=menu_icon_data("pill", self.scale, fg),
                                               format="png")
-            for name in ("Name", "Folder", "Corner", "Help", "Quit", "Restart"):
+            for name in ("Name", "Paste", "Folder", "Corner", "Help", "Quit", "Restart"):
                 icons[name] = tk.PhotoImage(master=menu, data=menu_icon_data(name, self.scale*1.14, fg),
                                             format="png")
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=2)
@@ -2243,6 +2277,7 @@ class Controller:
             remove = None
             for i, (label, command, tips) in enumerate((
                     ("Name", self.toggle_size, "Show source name" if self.compact else "Hide source name"),
+                    ("Paste", self.paste_selection, "Read clipboard locally · Ctrl+V"),
                     ("Folder", self.open_folder, "Open text folder"),
                     ("Corner", self.move_to_corner, "Move widget to corner"),
                     ("Help", self.show_help, "Keyboard shortcuts · F1"),
@@ -2341,7 +2376,7 @@ class Controller:
                         remove = menu_button(tools, "Remove selection",
                                              lambda key=self.selected: self.remove_web_source(key),
                                              "Remove this selection and its audio", 0, 1)
-                        remove.grid_configure(columnspan=5)
+                        remove.grid_configure(columnspan=6)
                 active = self.player.state in ("playing", "loading", "paused")
                 for button, enabled in ((play, self.has_response()), (jumps[0], active), (jumps[1], active)):
                     if (str(button.cget("state")) == "disabled") == enabled:

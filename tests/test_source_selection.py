@@ -125,6 +125,47 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_paste_is_explicit_local_replaceable_and_never_saved(self):
+        k = self.k
+        with patch.object(k.root, "clipboard_get", return_value="First private paragraph.") as read:
+            k.close_menu(k.menu)
+            k.open_menu(170, 170, actions=True)
+            buttons = {w.cget("text"):w for r in k.menu.winfo_children()[0].winfo_children()[1:]
+                       for w in r.winfo_children() if isinstance(w, tk.Button)}
+            self.assertTrue(buttons["Paste"].cget("image"))
+            read.assert_not_called()
+            buttons["Paste"].invoke()
+            read.assert_called_once()
+            self.assertEqual(k.selected, "web-local:clipboard")
+            self.assertEqual(k.names[k.selected], "Clipboard")
+            self.assertFalse(k.player._disk_cache)
+            self.assertEqual(k.player.start_playback.call_args.args[0], read.return_value)
+            k.choose_language("sv")
+            k.toggle_source_prefetch(k.selected)
+            read.return_value = "New private paragraph."
+            k.paste_selection()
+            self.assertEqual(len(k._web_sources), 1)
+            self.assertEqual(k._web_requests[k.selected].language, "auto")
+            self.assertEqual(k._audio_requests[k.selected].text, read.return_value)
+            k.save()
+            saved = self.state.read_text("utf-8").lower()
+            self.assertNotIn("clipboard", saved)
+            self.assertNotIn("private", saved)
+            self.assertFalse(self.error)
+
+    def test_unusable_clipboard_does_not_interrupt_playback(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.open_playback_menu()
+        self.assertTrue(k.menu.bind("<Control-v>"))
+        with patch.object(k.root, "clipboard_get", side_effect=[tk.TclError(), " \n", "a"*200001]):
+            for _ in range(3):
+                self.assertEqual(k.paste_selection(), "break")
+                self.assertEqual(k.selected, self.other)
+                self.assertFalse(k._web_sources)
+                k.player.start_playback.assert_not_called()
+        self.assertFalse(self.error)
+
     def test_keyboard_moves_by_page_column_and_name_without_switching(self):
         k = self.k
         self.tabs.tabs.update({f"{300+i}:1000": f"Report {i:02}" for i in range(20)})

@@ -140,6 +140,11 @@ def _stroke(x, y, *points):
 
 
 def _menu_shape(shape, x, y):
+    if shape == "Paste":
+        paper = abs(_rounded_rect(x, y-.5, 4.3, 5, 1.2))-.6
+        clip = abs(_rounded_rect(x, y+4.5, 2, 1.1, .6))-.6
+        return min(max(paper, min(2-abs(x), -y)), clip,
+                   _line(x,y,-1.9,-.6,1.9,-.6)-.55, _line(x,y,-1.9,1.8,.7,1.8)-.55)
     if shape == "Name":
         return min(_line(x,y,-4,-4,4,-4), _line(x,y,0,-4,0,4), _line(x,y,-1.7,4,1.7,4)) - .68
     if shape == "Folder":
