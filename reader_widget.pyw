@@ -2183,10 +2183,7 @@ class Controller:
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=icon_margin)
             tools = tk.Frame(frame, bg=bg)
             tools.pack(fill="x", pady=icon_margin)
-            if self.selected in self._web_sources:
-                current_web = self.selected
-                menu_button(tools, "Remove selection", lambda: self.remove_web_source(current_web),
-                          "Remove this selection and its audio", 0, 1).grid_configure(columnspan=5)
+            remove = None
             for i, (label, command, tips) in enumerate((
                     ("Name", self.toggle_size, "Show source name" if self.compact else "Hide source name"),
                     ("Folder", self.open_folder, "Open text folder"),
@@ -2198,7 +2195,7 @@ class Controller:
                 tools.columnconfigure(i, uniform="tools", weight=1)
 
         def refresh_list(changed, follow_selection=False):
-            nonlocal listed, displayed_selection, pending_update
+            nonlocal listed, displayed_selection, pending_update, remove
             if row_click:
                 changed_now, follow_now = pending_update or (False, False)
                 pending_update = (changed or changed_now, follow_selection or follow_now)
@@ -2206,7 +2203,8 @@ class Controller:
             new_sources = tuple((n, self.names[n]) for n in self.sorted_sources())
             rebuild = new_sources != listed or not rows.winfo_children()
             listed = new_sources
-            follow_selection = follow_selection or self.selected != displayed_selection
+            selection_changed = self.selected != displayed_selection
+            follow_selection = follow_selection or selection_changed
             displayed_selection = self.selected
             restored_focus = None
             if rebuild:
@@ -2277,12 +2275,22 @@ class Controller:
                 if rebuild or changed or follow_selection:
                     paint_row(key)
             if actions:
+                if selection_changed or rebuild:
+                    if remove is not None and selection_changed:
+                        hide_menu_tip()
+                        remove.destroy()
+                        remove = None
+                    if remove is None and self.selected in self._web_sources:
+                        remove = menu_button(tools, "Remove selection",
+                                             lambda key=self.selected: self.remove_web_source(key),
+                                             "Remove this selection and its audio", 0, 1)
+                        remove.grid_configure(columnspan=5)
                 active = self.player.state in ("playing", "loading", "paused")
                 for button, enabled in ((play, self.has_response()), (jumps[0], active), (jumps[1], active)):
                     if (str(button.cget("state")) == "disabled") == enabled:
                         button.configure(state="normal" if enabled else "disabled",
                                          cursor="hand2" if enabled else "arrow")
-            if rebuild:
+            if rebuild or (actions and selection_changed):
                 self.place_popup(menu)
             if restored_focus:
                 reveal_row(restored_focus)

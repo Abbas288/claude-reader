@@ -81,6 +81,29 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_remove_tracks_the_selection_in_an_open_menu(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.open_menu(170, 170, actions=True)
+
+        def removal():
+            return [w for row in k.menu.winfo_children()[0].winfo_children()[1:]
+                    for w in row.winfo_children() if isinstance(w, tk.Button)
+                    and w.cget("text") == "Remove selection" and w.winfo_manager()]
+
+        self.assertFalse(removal())
+        with patch.dict(gui, WEB_QUEUE=self.folder/"inbox"):
+            gui["WEB_QUEUE"].mkdir()
+            for name in ("first", "second"):
+                (gui["WEB_QUEUE"]/f"{name}.json").write_text(json.dumps({"title": name, "text": name}))
+                k.receive_selection()
+                k._refresh_menu(False)
+                self.assertEqual(len(removal()), 1)
+        removal()[0].invoke()
+        self.assertEqual(list(k._web_sources), ["web-local:first"])
+        self.assertIsNone(k.menu)
+        self.assertFalse(self.error)
+
     def test_actions_are_labeled_and_prefetch_aligns_with_the_header(self):
         k = self.k
         k.close_menu(k.menu)
