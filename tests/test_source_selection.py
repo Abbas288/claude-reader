@@ -81,6 +81,26 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_enter_on_a_source_returns_to_playback_for_space(self):
+        k = self.k
+        k.close_menu(k.menu)
+        bindings = {}
+        bind = tk.Button.bind
+
+        def capture(button, event, callback, *args, **kwargs):
+            bindings[button, event] = callback
+            return bind(button, event, callback, *args, **kwargs)
+
+        with patch.object(tk.Button, "bind", capture):
+            k.open_menu(170, 170)
+            source_menu = k.menu
+            bindings[self.button("demo"), "<Return>"](None)
+        self.assertEqual(k.selected, self.demo)
+        self.assertIsNot(k.menu, source_menu)
+        self.assertTrue(k.menu.bind("<space>"))
+        self.assertTrue(k.menu.bind("<Escape>"))
+        self.assertFalse(self.error)
+
     def test_menu_language_is_per_source_and_persisted(self):
         k = self.k
         k.close_menu(k.menu)

@@ -116,7 +116,7 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | A / S / E | Automatic language detection / Swedish / English |
 | − / + | Change speed |
 | 0 | Reset speed to 1× |
-| ↓, ↑, Enter | Open the source list, navigate and select |
+| ↓, ↑, Enter | Pick a source and return to the player. Press Space to play. |
 | Delete | Remove the focused browser selection in the source list |
 | Shift+F10 | Open all controls |
 | F1 / Esc | Show help or close the menu |

@@ -1892,13 +1892,16 @@ class Controller:
                 if row in source_buttons:
                     paint_row(row)
 
-        def choose(key):
+        def choose(key, return_to_player=False):
             updated = self.refresh_sources()
             if key not in self.sources:
                 refresh_list(True)
                 return
             self.switch_source(key)
-            if actions:
+            if return_to_player:
+                self.close_menu(menu)
+                self.open_playback_menu()
+            elif actions:
                 self.close_menu(menu)
             else:
                 refresh_list(updated, follow_selection=True)
@@ -1944,14 +1947,14 @@ class Controller:
                 # Let Tk run the button command before rebuilding its row.
                 release_time = menu.after_idle(finish_row_click)
 
-        def row_button(text, command, alignment):
+        def row_button(text, command, alignment, on_enter=None):
             button = tk.Button(rows, text=text, command=command, anchor=alignment, bd=0,
                               padx=spaces, pady=round(self.scale), bg=bg, fg=fg,
                               activebackground=pressed_color, activeforeground=fg, cursor="hand2",
                               font=self.text_font, takefocus=True, highlightthickness=1,
                               highlightbackground=bg, highlightcolor="#8c8c8c")
             def activate(e):
-                button.invoke()
+                (on_enter or button.invoke)()
                 return "break"
 
             def move_row_focus(e):
@@ -2073,7 +2076,8 @@ class Controller:
                             name = name[:-1]
                         name += end
                     left = max(left, self.text_font.measure(name))
-                    source_buttons[key] = row_button(name, lambda n=key: choose(n), "w")
+                    source_buttons[key] = row_button(name, lambda n=key: choose(n), "w",
+                                                     lambda n=key: choose(n, return_to_player=True))
                     if key in self._web_sources:
                         source_buttons[key].bind("<Delete>", lambda e, n=key: close_web(n))
                         attach_menu_tip(source_buttons[key], lambda n=key: f"{self.names[n]} · Del removes the selection")
