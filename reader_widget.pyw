@@ -1250,11 +1250,20 @@ class Controller:
             return "Could not prepare audio. Click to retry."
         return f"Read the latest response from {selected}" if self.has_response() else "No responses to read yet"
 
+    def prefetch_status(self, key):
+        if key not in self.prefetch_sources:
+            return "off"
+        request = self._audio_requests.get(key)
+        if request is None:
+            return "on"
+        engine = self._web_players.get(key, self._claude_player)
+        return engine.prefetch_state(request) or "loading"
+
     def audio_status_text(self):
         selected_sources = self.prefetch_sources & self.sources.keys()
         if not selected_sources:
             return "Prefetch off"
-        states = Counter(self._web_players.get(n, self._claude_player).prefetch_state(self._audio_requests.get(n)) for n in selected_sources)
+        states = Counter(self.prefetch_status(n) for n in selected_sources)
         text = f"Prefetch · {states['ready']}/{len(selected_sources)} ready"
         return f"{text} · {states['error']} failed" if states["error"] else text
 
@@ -1806,9 +1815,12 @@ class Controller:
         table.pack(fill="x")
         spaces = round(6*self.scale)
         icon_margin = round(2*self.scale)
-        icons = {shape: tk.PhotoImage(master=menu, data=menu_icon_data(shape, self.scale, color), format="png")
-                  for shape, color in (("window", "#c0c0c0"), ("download", "#c0c0c0"),
-                                      ("off", "#bababa"), ("on", "#ffffff"))}
+        status_labels = {"off": "Off", "on": "Waiting for text", "loading": "Preparing",
+                         "playable": "Playable", "ready": "Ready", "error": "Failed"}
+        icons = {}
+        for shape in ("window", "download", *status_labels):
+            color = "#bbbbbb" if shape in ("window", "download", "off", "on") else "#ffffff"
+            icons[shape] = tk.PhotoImage(master=menu, data=menu_icon_data(shape, self.scale, color), format="png")
         menu_tip = tip_timer = None
 
         def hide_menu_tip(e=None):
@@ -1858,7 +1870,7 @@ class Controller:
             header_icon = tk.Label(table, text=heading, image=icons[shape], compound="none", bg=bg,
                             bd=0, padx=spaces if column == 0 else 0, pady=icon_margin)
             header_icon.grid(row=0, column=column, sticky="w" if column == 0 else "ew")
-            attach_menu_tip(header_icon, lambda r=heading: "Prefetch audio" if r == "Prefetch" else r)
+            attach_menu_tip(header_icon, self.audio_status_text if heading == "Prefetch" else lambda: "Source")
         tk.Frame(table, bg="#272727", height=1).grid(row=1, column=0, columnspan=2, sticky="ew",
                                                      padx=icon_margin, pady=(0, icon_margin))
         surface = tk.Canvas(table, bg=bg, bd=0, highlightthickness=0, takefocus=False)
@@ -2093,10 +2105,9 @@ class Controller:
                         attach_menu_tip(source_buttons[key], lambda n=key: f"{self.names[n]} · Del removes the selection")
                     controls[key] = row_button("Off", lambda n=key: toggle_prefetch(n), "center")
                     controls[key].configure(image=icons["off"], compound="none", padx=icon_margin)
-                    attach_menu_tip(controls[key],
-                                  lambda n=key: ("Prefetch on · Click to disable" if n in self.prefetch_sources
-                                                    else "Prefetch off · Click to enable"),
-                                  focus_tip=True)
+                    attach_menu_tip(controls[key], lambda n=key: (
+                        f"{status_labels[self.prefetch_status(n)]} · Disable prefetch"
+                        if n in self.prefetch_sources else "Enable prefetch"), focus_tip=True)
                     source_buttons[key].grid(row=i, column=0, sticky="nsew")
                     controls[key].grid(row=i, column=1, padx=icon_margin, sticky="nsew")
                     for button in (source_buttons[key], controls[key]):
@@ -2125,10 +2136,11 @@ class Controller:
                     restored_focus = column.get(key) or source_buttons.get(self.selected)
                     if restored_focus:
                         restored_focus.focus_set()
-            if rebuild or changed or follow_selection:
-                for key in source_buttons:
-                    enabled = key in self.prefetch_sources
-                    controls[key].configure(text="On" if enabled else "Off", image=icons["on" if enabled else "off"])
+            for key, control in controls.items():
+                status = self.prefetch_status(key)
+                if control.cget("text") != status_labels[status]:
+                    control.configure(text=status_labels[status], image=icons[status])
+                if rebuild or changed or follow_selection:
                     paint_row(key)
             place_menu = rebuild
             if actions:

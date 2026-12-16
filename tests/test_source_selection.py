@@ -81,6 +81,23 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_prefetch_status_changes_without_rebuilding_the_list(self):
+        k = self.k
+        k.prefetch_sources.add(self.demo)
+        k.update_automation()
+        button = self.button("demo")
+        control = button.master.grid_slaves(row=button.grid_info()["row"], column=1)[0]
+        images = set()
+        with patch.object(k.player, "prefetch_state") as status:
+            for state, label in (("loading", "Preparing"), ("playable", "Playable"),
+                                 ("ready", "Ready"), ("error", "Failed")):
+                status.return_value = state
+                k._refresh_menu(False)
+                self.assertIs(button, self.button("demo"))
+                self.assertEqual(control.cget("text"), label)
+                images.add(str(control.cget("image")))
+        self.assertEqual(len(images), 4)
+
     def test_local_selection_prefetch_does_not_prompt_for_cloud_access(self):
         k = self.k
         key = "web-local:demo"

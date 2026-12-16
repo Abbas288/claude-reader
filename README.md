@@ -11,7 +11,7 @@ The interface, source code and developer documentation are in English. Speech ru
 - Right-click Play to pause, resume or skip without leaving the menu. Click the speed value to reset to 1×. Once the full recording is ready, click or drag the timeline to seek without changing the pause state.
 - Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs or retry an interrupted recording with Play. The player remembers your position for this session. A new answer starts at the beginning.
-- Enable prefetch per source or turn on autoplay for the selected source.
+- Enable prefetch per source or turn on autoplay for the selected source. In the download column, a clock means preparing, a play symbol means playback can start, a check means ready and an exclamation mark indicates a failure. Hover for details.
 - Select text in Edge or Chrome and choose **Read selection**. Return to the previous source to resume paused audio.
 
 ## Privacy and voices

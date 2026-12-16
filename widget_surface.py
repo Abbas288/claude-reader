@@ -150,6 +150,13 @@ def _menu_shape(shape, x, y):
     box = _rounded_rect(x, y, 4.65, 4.65, 1.55)
     if shape == "off":
         return abs(box)-.55
+    if shape == "loading":
+        hands = min(_line(x,y,0,-2.6,0,0), _line(x,y,0,0,2,1.3))-.57
+        return min(abs(math.hypot(x, y)-4.8)-.56, hands)
+    if shape == "playable":
+        return max(math.hypot(x, y)-5.35, -_symbol("idle", x*1.55, y*1.55)/1.55)
+    if shape == "error":
+        return max(math.hypot(x, y)-5.35, -_symbol("error", x*1.15, y*1.15)/1.15)
     checkmark = min(_line(x,y,-2.1,.1,-.55,1.65), _line(x,y,-.55,1.65,2.35,-1.8))
     return max(box, .67-checkmark)
 
