@@ -138,7 +138,7 @@ class SourceSelection(ControllerTest):
         key = "web-local:demo"
         k._web_sources[key] = k.sources[key] = gui["Source"]("Page", self.folder/"web", 1)
         k._web_requests[key] = gui["AudioRequest"](key, 1, "Local selection.")
-        k._web_players[key] = gui["Player"](web=True)
+        k._web_player = gui["Player"](web=True)
         k.names[key] = "Page"
         with patch.object(gui["messagebox"], "askyesno", return_value=False) as confirm:
             k.toggle_source_prefetch(key)
@@ -427,6 +427,32 @@ class Autoplay(ControllerTest):
 
 
 class Pause(ControllerTest):
+    def test_many_web_selections_release_work_and_keep_positions(self):
+        k = self.k
+        players = set()
+        with patch.object(gui["Player"], "_start_engine"), patch.object(gui["Player"], "start_playback", original_start):
+            for i in range(10):
+                key = f"web-local:{i}"
+                k._web_sources[key] = gui["Source"](f"Page {i}", self.folder/key[-1], 10 + i)
+                k._web_requests[key] = gui["AudioRequest"](key, 10 + i, f"Sample {i}.")
+                k.refresh_sources()
+                k.switch_source(key)
+                k.play_pause()
+                players.add(k.player)
+                k.player._position = 2000 + i
+            k.switch_source(self.other)
+            self.assertEqual(len(players), 1)
+            self.assertTrue(all(player._request is None for player in players))
+            k.switch_source("web-local:1")
+            k.play_pause()
+            self.assertEqual(k.player.playback_time()[0], 2001)
+            k.remove_web_source("web-local:0")
+            self.assertEqual(k.player.source, "web-local:1")
+            self.assertIsNone(k.player.saved_position("web-local:0", 10))
+            k.toggle_source_prefetch("web-local:2")
+            k.toggle_source_prefetch("web-local:3")
+            self.assertEqual(set(k.player.prefetch.call_args.args[0]), {"web-local:2", "web-local:3"})
+
     def test_widget_shows_progress_without_resizing(self):
         k = self.k
         width = k.width

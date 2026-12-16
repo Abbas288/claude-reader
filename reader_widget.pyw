@@ -426,7 +426,7 @@ class Player:
                     cache.clean(cached_sources)
                     saved_items = {n: job for n, job in saved_items.items() if n in cached_sources}
                     previous_cache_selection = cached_sources
-                if new_playback and selected is not None and request.source not in background:
+                if self._disk_cache and new_playback and selected is not None and request.source not in background:
                     last_manual = selected
                 if last_manual is not None and last_manual != selected:
                     entry = audio_jobs.get(last_manual)
@@ -1027,7 +1027,7 @@ class Controller:
         self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
         self.player = Player()
         self._claude_player = self.player
-        self._web_players = {}
+        self._web_player = None
         self._web_sources = {}
         self._web_requests = {}
         self.terminal_watcher = terminal_watcher
@@ -1131,11 +1131,13 @@ class Controller:
             name = names[(i + 1) % len(names)]
         if name in self.sources and self.selected != name:
             web = name in self._web_sources
-            if web and name not in self._web_players:
-                self._web_players[name] = Player(web=True)
-            new_item = self._web_players[name] if web else self._claude_player
+            if web and self._web_player is None:
+                self._web_player = Player(web=True)
+            new_item = self._web_player if web else self._claude_player
             if new_item is not self.player:
-                if self.player.state in ("playing", "loading"):
+                if self.player is self._web_player:
+                    self.player.leave_source()
+                elif self.player.state in ("playing", "loading"):
                     self.player.toggle_pause()
                 new_item.set_speed(self.player.speed)
                 self.player = new_item
@@ -1151,11 +1153,15 @@ class Controller:
     def remove_web_source(self, key):
         if key not in self._web_sources:
             return
-        engine = self._web_players.pop(key, None)
-        if engine is not None:
-            engine.shutdown()
         del self._web_sources[key]
         del self._web_requests[key]
+        if self._web_player is not None:
+            self._web_player.forget_position(key)
+            if not self._web_sources:
+                self._web_player.shutdown()
+                self._web_player = None
+            elif self._web_player.source == key:
+                self._web_player.stop()
         self.languages.pop(key, None)
         self.prefetch_sources.discard(key)
         self._audio_requests.pop(key, None)
@@ -1350,8 +1356,8 @@ class Controller:
         request = self._audio_requests.get(key)
         if request is None:
             return "on"
-        engine = self._web_players.get(key, self._claude_player)
-        return engine.prefetch_state(request) or "loading"
+        engine = self._web_player if key in self._web_sources else self._claude_player
+        return (engine and engine.prefetch_state(request)) or "loading"
 
     def audio_status_text(self):
         selected_sources = self.prefetch_sources & self.sources.keys()
@@ -1558,8 +1564,8 @@ class Controller:
         self._audio_requests = requests
         self._claude_player.prefetch({n:b for n,b in requests.items() if n not in self._web_sources},
                                     self.prefetch_sources - self._web_sources.keys())
-        for n, engine in self._web_players.items():
-            engine.prefetch({n:requests[n]} if n in requests else {})
+        if self._web_player is not None:
+            self._web_player.prefetch({n:b for n,b in requests.items() if n in self._web_sources})
 
         request = requests.get(selected)
         if source is None or self._pending_autoplay != source or request is None or request.modified_at != source.modified_at:
@@ -1598,7 +1604,7 @@ class Controller:
         self._web_requests[key] = AudioRequest(key, timestamp, text)
         self.refresh_sources()
         # The default selection may already point to the first source.
-        if self.selected == key and self.player is not self._web_players.get(key):
+        if self.selected == key and self.player is not self._web_player:
             self.selected = None
         self.switch_source(key)
         self.play_request(self._web_requests[key])
@@ -2349,8 +2355,8 @@ class Controller:
             self.close_menu(self.menu)
         if self.terminal_watcher is not None:
             self.terminal_watcher.close()
-        for engine in self._web_players.values():
-            engine.shutdown()
+        if self._web_player is not None:
+            self._web_player.shutdown()
         self._claude_player.shutdown()
         self.drain_listened()
         self.surface.close()

@@ -123,7 +123,7 @@ class TerminalTests(unittest.TestCase):
                             _pending_autoplay=previous, _played_version=None, _audio_requests={}, autoplay=True,
                             prefetch_sources=set(), player=Mock(), read_audio_request=Mock(return_value=None))
         k._claude_player = k.player
-        k._web_sources, k._web_players = {}, {}
+        k._web_sources, k._web_player = {}, None
         gui["Controller"].update_automation(k)
         self.assertEqual(k._pending_autoplay, current_item)
 

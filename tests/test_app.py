@@ -10,6 +10,32 @@ from audio_fakes import gui, hook, wait_until
 
 
 class AppTest(unittest.TestCase):
+    def test_leaving_a_web_selection_cancels_audio_and_removes_files(self):
+        player = gui["Player"](web=True)
+        started = threading.Event()
+        cancelled = threading.Event()
+        paths = []
+
+        async def hold(text, path):
+            path.write_bytes(b"partial")
+            paths.append(path)
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            finally:
+                cancelled.set()
+
+        with patch.object(hook, "synthesize", hold):
+            try:
+                player.start_playback("Sample text.", "web-local:x", 1)
+                self.assertTrue(started.wait(5))
+                player.leave_source()
+                self.assertTrue(cancelled.wait(5))
+                wait_until(lambda: not paths[0].parent.exists())
+                self.assertFalse(self.cache.exists())
+            finally:
+                player.shutdown()
+
     def setUp(self):
         gc.collect()
         tmp = tempfile.TemporaryDirectory()
@@ -45,7 +71,7 @@ class AppTest(unittest.TestCase):
             self.assertEqual(sp.prefetch_state(job), "playable")
             k = gui["Controller"].__new__(gui["Controller"])
             k.player = k._claude_player = sp
-            k._web_players, k._web_sources = {}, {}
+            k._web_player, k._web_sources = None, {}
             k.selected, k.autoplay, k.prefetch_sources = "course", True, set()
             k._pending_autoplay = gui["Source"]("course", self.root/"sample", 1)
             k._last_seen = "course", k._pending_autoplay
@@ -62,7 +88,7 @@ class AppTest(unittest.TestCase):
         web = k.player
         k.selected = "web-local:1"
         k.languages = {}
-        k._web_players = {k.selected:web}
+        k._web_player = web
         k._web_sources = {k.selected:gui["Source"]("Page",self.root/"b",2)}
         k.sources = {**k._web_sources,"course":gui["Source"]("Course",self.root/"a",1)}
         k._web_requests = {k.selected:"sample"}
