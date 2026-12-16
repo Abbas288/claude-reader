@@ -121,6 +121,9 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | − / + | Change speed |
 | 0 | Reset speed to 1× |
 | ↓, ↑, Enter | Pick a source and return to the player. Press Space to play. |
+| Type a name | Focus a matching source in the list without changing playback |
+| Home / End, PgUp / PgDn in list | Move to the first or last source, or move by eight rows |
+| ← / → in list | Move between a source and its prefetch control |
 | Delete | Remove the focused browser selection in the source list |
 | Shift+F10 | Open all controls |
 | F1 / Esc | Show help or close the menu |

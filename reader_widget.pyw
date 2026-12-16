@@ -1721,6 +1721,8 @@ class Controller:
                 ("Reset to 1×", "0"),
                 ("Auto / Swedish / English", "A   S   E"),
                 ("Select source", "↓   ↑   Enter"),
+                ("Find source", "Type in list"),
+                ("Prefetch column", "→ in list"),
                 ("Remove selection", "Del in list"),
                 ("All controls", "Shift+F10"),
                 ("Stop", "End"),
@@ -2117,6 +2119,39 @@ class Controller:
                 # Let Tk run the button command before rebuilding its row.
                 release_time = menu.after_idle(finish_row_click)
 
+        prefix, typed_at = "", 0
+        page_size = 8
+
+        def move_row_focus(e):
+            nonlocal prefix
+            prefix = ""
+            slot = e.widget.grid_info()
+            row, column = slot["row"], slot["column"]
+            last = len(listed) - 1
+            target = {"Home": 0, "End": last, "Up": row-1, "Down": row+1,
+                      "Prior": row-page_size, "Next": row+page_size}.get(e.keysym, row)
+            column = {"Left": 0, "Right": 1}.get(e.keysym, column)
+            neighbors = rows.grid_slaves(row=max(0, min(last, target)), column=column)
+            if neighbors:
+                neighbors[0].focus_set()
+            return "break"
+
+        def find_source(e):
+            nonlocal prefix, typed_at
+            if not e.char or not e.char.isprintable() or e.char.isspace() or e.state & 0x20004:
+                return
+            now = time.monotonic()
+            char = e.char.casefold()
+            prefix = (prefix if now-typed_at < .9 else "") + char
+            typed_at = now
+            for query in (prefix, char):
+                match = next((key for key, name in listed if name.casefold().startswith(query)), None)
+                if match is not None:
+                    prefix = query
+                    source_buttons[match].focus_set()
+                    break
+            return "break"
+
         def row_button(text, command, alignment, on_enter=None):
             button = tk.Button(rows, text=text, command=command, anchor=alignment, bd=0,
                               padx=spaces, pady=round(self.scale), bg=bg, fg=fg,
@@ -2127,17 +2162,10 @@ class Controller:
                 (on_enter or button.invoke)()
                 return "break"
 
-            def move_row_focus(e):
-                slot = button.grid_info()
-                row = slot["row"] + (1 if e.keysym == "Down" else -1)
-                neighbors = rows.grid_slaves(row=row, column=slot["column"]) if row >= 0 else ()
-                if neighbors:
-                    neighbors[0].focus_set()
-                return "break"
-
             button.bind("<Return>", activate)
-            button.bind("<Up>", move_row_focus)
-            button.bind("<Down>", move_row_focus)
+            for key in ("Up", "Down", "Left", "Right", "Prior", "Next", "Home", "End"):
+                button.bind(f"<{key}>", move_row_focus)
+            button.bind("<KeyPress>", find_source)
             button.bind("<ButtonPress-1>", press_row)
             button.bind("<ButtonRelease-1>", release_row)
             button.bind("<FocusIn>", lambda e: reveal_row(button))
@@ -2285,7 +2313,7 @@ class Controller:
                 rows.update_idletasks()
                 row_height = max(k.winfo_reqheight() for k in rows.winfo_children())
                 height = rows.winfo_reqheight()
-                visible_height = min(height, 8*row_height)
+                visible_height = min(height, page_size*row_height)
                 surface.configure(width=sum(widths), height=visible_height,
                               scrollregion=(0, 0, sum(widths), height), yscrollincrement=row_height)
                 if visible_height < height:

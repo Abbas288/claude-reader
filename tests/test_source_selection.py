@@ -4,6 +4,7 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from test_support import gui, stage
@@ -124,6 +125,40 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_keyboard_moves_by_page_column_and_name_without_switching(self):
+        k = self.k
+        self.tabs.tabs.update({f"{300+i}:1000": f"Report {i:02}" for i in range(20)})
+        bindings = {}
+        bind = tk.Button.bind
+
+        def capture(button, event, callback, *args, **kwargs):
+            bindings[button, event] = callback
+            return bind(button, event, callback, *args, **kwargs)
+
+        with patch.object(tk.Button, "bind", capture):
+            k._refresh_menu(k.refresh_sources())
+            k.root.update_idletasks()
+        current = self.button("demo")
+        surface = current.master.master
+        with patch.object(tk.Misc, "focus_set", autospec=True) as focus:
+            for key, row, column in (("End",21,0), ("Prior",13,0), ("Right",13,1),
+                                     ("Next",21,1), ("Home",0,1), ("Left",0,0)):
+                event = SimpleNamespace(keysym=key, widget=current)
+                self.assertEqual(bindings[current, f"<{key}>"](event), "break")
+                current = focus.call_args.args[0]
+                slot = current.grid_info()
+                self.assertEqual((slot["row"], slot["column"]), (row, column))
+                bindings[current, "<FocusIn>"](None)
+                if key == "End":
+                    self.assertAlmostEqual(surface.yview()[1], 1)
+            self.assertAlmostEqual(surface.yview()[0], 0)
+            for char in "RePoRt":
+                bindings[current, "<KeyPress>"](SimpleNamespace(char=char, state=0))
+                current = focus.call_args.args[0]
+            self.assertIs(current, self.button("Report 00"))
+            self.assertEqual(k.selected, self.other)
+            k.player.start_playback.assert_not_called()
+
     def test_remove_tracks_the_selection_in_an_open_menu(self):
         k = self.k
         k.close_menu(k.menu)
