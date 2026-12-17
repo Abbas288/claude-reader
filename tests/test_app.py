@@ -102,6 +102,7 @@ class AppTest(unittest.TestCase):
     def test_removing_old_selection_releases_audio(self):
         k = gui["Controller"].__new__(gui["Controller"])
         k._claude_player = gui["Player"]()
+        k.desktop_reader = Mock()
         k.player = gui["Player"]()
         web = k.player
         k.selected = "web-local:1"

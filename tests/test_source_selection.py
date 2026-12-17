@@ -125,6 +125,45 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_global_selection_plays_once_locally_without_overwriting_clipboard_source(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.read_selection(gui["CLIPBOARD_KEY"], "Clipboard", "Copied earlier.")
+        k.switch_source(self.demo)
+        k.player.start_playback.reset_mock()
+        k.player._state, k.player._source = "playing", self.demo
+        with patch.object(k.root, "clipboard_get") as clipboard, patch.object(
+                k.desktop_reader, "take", side_effect=[("ok", "Private sample."), None, ("ok", "New sample.")]):
+            k.receive_desktop_selection()
+            k.receive_desktop_selection()
+            self.assertEqual(k.selected, "web-local:selection")
+            self.assertEqual(k.names[k.selected], "Selection")
+            self.assertFalse(k.player._disk_cache)
+            self.assertEqual(k._claude_player.state, "paused")
+            k.player.start_playback.assert_called_once()
+            self.assertEqual(k.player.start_playback.call_args.args[0], "Private sample.")
+            k.receive_desktop_selection()
+            self.assertEqual(k.player.start_playback.call_count, 2)
+            self.assertEqual(k._web_requests[k.selected].text, "New sample.")
+            self.assertEqual(k._web_requests[gui["CLIPBOARD_KEY"]].text, "Copied earlier.")
+            self.assertEqual(len(k._web_sources), 2)
+            self.assertIsNone(k.menu)
+            clipboard.assert_not_called()
+            k.save()
+            saved = self.state.read_text("utf-8")
+            self.assertNotIn("sample.", saved)
+            self.assertNotIn("web-local:", saved)
+            self.assertFalse(self.error)
+
+    def test_new_playback_commands_cancel_slow_selections(self):
+        k = self.k
+        with patch.object(k.desktop_reader, "cancel") as cancel:
+            for action in (k.stop_playback, lambda: k.switch_source(self.demo), k.play_pause,
+                           lambda: k.read_selection("web-local:x", "Page", "Example.")):
+                cancel.reset_mock()
+                action()
+                self.assertTrue(cancel.called)
+
     def test_closing_player_cancels_clipboard_notice(self):
         k = self.k
         k.close_menu(k.menu)

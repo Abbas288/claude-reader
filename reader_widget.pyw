@@ -46,6 +46,7 @@ if getattr(sys, "frozen", False):
 PREFERENCES = APP_DIR / "reader_preferences.json"
 SELECTION_LIMIT = desktop_selection.LIMIT
 CLIPBOARD_KEY = "web-local:clipboard"
+DESKTOP_KEY = "web-local:selection"
 TEMPORARY_PREFIXES = ("web-local:", "web-sofie:")
 
 
@@ -1118,6 +1119,7 @@ class MonitorInfo(ctypes.Structure):
 
 
 user32 = ctypes.windll.user32
+user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
 user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, ctypes.c_void_p)
 user32.LoadCursorW.restype = wintypes.HANDLE
 user32.SetCursor.argtypes = (wintypes.HANDLE,)
@@ -1174,6 +1176,8 @@ class Controller:
         self._web_player = None
         self._web_sources = {}
         self._web_requests = {}
+        self.desktop_reader = desktop_selection.Reader()
+        self.selection_shortcut = "Ctrl+Alt+R"
         self.terminal_watcher = terminal_watcher
         self.preferences = self.load_preferences()
         self._claude_player.restore_positions(self.preferences.get("bookmarks"))
@@ -1283,6 +1287,8 @@ class Controller:
             i = names.index(self.selected) if self.selected in names else -1
             name = names[(i + 1) % len(names)]
         if name in self.sources and self.selected != name:
+            if name != DESKTOP_KEY:
+                self.desktop_reader.cancel()
             web = name in self._web_sources
             if web and self._web_player is None:
                 self._web_player = Player(web=True)
@@ -1368,6 +1374,7 @@ class Controller:
             self._refresh_menu(True)
 
     def stop_playback(self):
+        self.desktop_reader.cancel()
         self.refresh_sources()
         self.player.forget_position(self.selected)
         self.reset_autoplay()
@@ -1425,20 +1432,41 @@ class Controller:
         self._hotkey_focus = threading.Event()
         self._hotkey_thread = None
         hwnd = window_handle(self.root)
-        def watch():
-            if not user32.RegisterHotKey(None, 1, 0x4000 | 0x0001 | 0x0002, ord("U")):
+        threading.Thread(target=self._watch_hotkeys, args=(hwnd,), name="Widget hotkeys", daemon=True).start()
+
+    def _watch_hotkeys(self, hwnd):
+        registered = set()
+        modifiers = 0x4000 | 0x0001 | 0x0002  # No repeat, Alt, Ctrl
+        try:
+            if user32.RegisterHotKey(None, 1, modifiers, ord("U")):
+                registered.add(1)
+            else:
                 reader_hook.log("Could not register Ctrl+Alt+U.")
+            for extra, label in ((0, "Ctrl+Alt+R"), (4, "Ctrl+Alt+Shift+R")):
+                if user32.RegisterHotKey(None, 2, modifiers | extra, ord("R")):
+                    self.selection_shortcut = label
+                    registered.add(2)
+                    break
+            else:
+                self.selection_shortcut = None
+                reader_hook.log("Both read-selection shortcuts are busy.")
+            if not registered:
                 return
-            try:
-                self._hotkey_thread = ctypes.windll.kernel32.GetCurrentThreadId()
-                msg = wintypes.MSG()
-                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                    if msg.message == 0x0312:
-                        user32.SetForegroundWindow(hwnd)
-                        self._hotkey_focus.set()
-            finally:
-                user32.UnregisterHotKey(None, 1)
-        threading.Thread(target=watch, name="Widget hotkey", daemon=True).start()
+            msg = wintypes.MSG()
+            user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+            self._hotkey_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+            while not self._closing and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message != 0x0312 or msg.wParam not in registered:
+                    continue
+                if msg.wParam == 2:
+                    self.desktop_reader.request()
+                else:
+                    user32.SetForegroundWindow(hwnd)
+                    self._hotkey_focus.set()
+        finally:
+            for key in registered:
+                user32.UnregisterHotKey(None, key)
+            self._hotkey_thread = None
 
     def bind_playback_keys(self, window):
         languages = {"e": "en", "s": "sv", "a": "auto"}
@@ -1735,6 +1763,14 @@ class Controller:
         elif prepared in ("playable", "ready") and self.player.state in ("idle", "error"):
             self.play_request(request)
 
+    def receive_desktop_selection(self):
+        result = self.desktop_reader.take()
+        if result is None:
+            return
+        status, text = result
+        if status == "ok":
+            self.read_selection(DESKTOP_KEY, "Selection", text)
+
     def receive_selection(self):
         if not WEB_QUEUE.is_dir():
             return
@@ -1780,6 +1816,8 @@ class Controller:
         return "break"
 
     def read_selection(self, key, title, text, file=None):
+        if key != DESKTOP_KEY:
+            self.desktop_reader.cancel()
         if key in self._web_sources:
             self._web_player.forget_position(key)
             self.languages.pop(key, None)
@@ -1811,6 +1849,7 @@ class Controller:
                 self.open_playback_menu()
             self.receive_selection()
             self.read_command()
+            self.receive_desktop_selection()
             self.drain_listened()
             sources_changed = self.refresh_sources()
             self.update_automation()
@@ -2591,6 +2630,7 @@ class Controller:
 
     def shutdown(self):
         self._closing = True
+        self.desktop_reader.close()
         if self._hotkey_thread:
             user32.PostThreadMessageW(self._hotkey_thread, 0x0012, 0, 0)
         for timestamp in (self._refresh_timer, self._topmost_timer):
@@ -2703,6 +2743,7 @@ class Controller:
         self.redraw()
 
     def play_pause(self, from_start=False):
+        self.desktop_reader.cancel()
         selected = self.selected
         self.refresh_sources()
         if selected is not None and selected != self.selected:

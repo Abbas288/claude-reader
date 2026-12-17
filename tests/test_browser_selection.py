@@ -46,6 +46,7 @@ class Selection(unittest.TestCase):
             inbox=root/"Claude Reader"/"browser-queue"
             k=gui["Controller"].__new__(gui["Controller"])
             k._claude_player=k.player=gui["Player"]()
+            k.desktop_reader=Mock()
             k._claude_player._state,k._claude_player._source="playing","claude"
             k._web_sources={}; k._web_requests={}; k._web_player=None
             k.selected="claude"; k.sources={"claude":gui["Source"]("Terminal",root/"sample",1)}
