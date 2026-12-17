@@ -161,6 +161,7 @@ class Playback:
         self.opening = None
         self.staged = None
         self.active = False
+        self.recording = None
 
     def start_opening(self):
         if self.opening is None:
@@ -177,7 +178,7 @@ class Playback:
     async def prime(self, path, position, speed):
         """Start the incoming decoder while the previous speed is still playing."""
         self.start_opening()
-        if self.staged and self.staged[0] != (path, speed):
+        if self.staged and (self.staged[0] != (path, speed) or position < self.staged[1]):
             await self.discard()
         if self.staged is None:
             blocks = pcm_blocks(path, position, speed)

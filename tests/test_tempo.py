@@ -47,6 +47,46 @@ class ClockOutput:
 
 
 class LiveTempo(unittest.IsolatedAsyncioTestCase):
+    async def test_next_clip_is_primed_without_repeating_the_intro(self):
+        p = self.player
+        p.set_speed(1.5)
+        req = gui["AudioRequest"]("A", 1, "Sample")
+        ready = asyncio.get_running_loop().create_future()
+        intro, tail, full = map(Path, ("start.mp3", "end.mp3", "full.mp3"))
+        clips = {0: [intro], 1: [tail]}
+        opened = []
+        release = asyncio.Event()
+
+        async def sample(path, start, speed):
+            opened.append((path, start, speed))
+            yield bytes(1920)
+
+        async def pump(blocks):
+            async with aclosing(blocks):
+                await anext(blocks)
+                self.device.started = True
+                await release.wait()
+
+        with patch.object(gui["tempo_audio"], "pcm_blocks", sample), patch.object(
+                self.device, "pump", pump), patch.dict(gui, mp3_duration=lambda f: 12000 if f == full else 6000):
+            job = asyncio.create_task(p._run_playback(0, req, ready, clips, asyncio.Event()))
+            try:
+                await wait_for_playback(lambda: p.state == "playing")
+                ready.set_result(full)
+                self.device.elapsed = 3500
+                await asyncio.sleep(.2)
+                self.assertEqual(opened, [(intro, 0, 1.5), (full, 6000, 1.5)])
+                self.assertEqual(len(self.device.calls), 1)
+                release.set()
+                await asyncio.wait_for(job, 2)
+                self.assertEqual(opened, self.device.calls)
+                self.assertEqual(len(opened), 2)
+                self.assertEqual(p.state, "idle")
+            finally:
+                release.set()
+                p.stop()
+                await job
+
     def setUp(self):
         self.player = gui["Player"]()
         self.player._state, self.player._source = "loading", "A"

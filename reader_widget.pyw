@@ -676,6 +676,8 @@ class Player:
                 if self._gen != gen:
                     return
                 self._duration = duration or None
+                if duration:
+                    stream.recording = job.result()
                 if self.state != "playing" or self.speed != 1 or stream.active:
                     return
             offset = boundaries[-1]
@@ -709,7 +711,7 @@ class Player:
                 # Once the full response exists, one seek replaces all remaining
                 # clip transitions. Keep the current clip until its boundary.
                 if (index == len(files) and files and upcoming is None
-                        and (prepared is not None or len(clips) > index + 1)
+                        and (prepared is not None or stream.active or len(clips) > index + 1)
                         and task.done() and not task.cancelled() and task.exception() is None):
                     combined = task.result()
                     duration = mp3_duration(combined)
@@ -865,6 +867,10 @@ class Player:
                         restart = seeking or target_speed != speed
                         if restart and heard and not freeze and not seeking:
                             restart = await stream.prime(mp3, position, target_speed)
+                        elif (heard and not restart and not freeze and stream.recording is not None
+                              and mp3 != stream.recording and 0 < length - position <= 1000 * speed):
+                            # Get the combined recording ready at the next source boundary.
+                            await stream.prime(stream.recording, base + length, speed)
                         elif heard and stream.staged and (seeking or target_speed == speed):
                             await stream.discard()
                         freeze = freeze or restart
