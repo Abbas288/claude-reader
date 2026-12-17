@@ -1769,7 +1769,9 @@ class Controller:
             message = "Copy less text" if len(text) > SELECTION_LIMIT else "Copy text first"
             note = tk.Label(self.menu, text=message, bg="#242424", fg="white", font=self.text_font)
             note.place(relx=.5, rely=.5, anchor="center", relwidth=.94)
-            self.menu.after(1600, note.destroy)
+            menu = self.menu
+            timer = menu.after(1600, note.destroy)
+            note.bind("<Destroy>", lambda _: menu.after_cancel(timer))
             return "break"
         self.read_selection(CLIPBOARD_KEY, "Clipboard", text)
         if self._refresh_menu:

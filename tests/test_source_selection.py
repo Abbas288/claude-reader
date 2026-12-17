@@ -125,6 +125,21 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_closing_player_cancels_clipboard_notice(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.open_playback_menu()
+        def timers():
+            return set(k.root.tk.call("after", "info"))
+        before = timers()
+        with patch.object(k.root, "clipboard_get", return_value=""):
+            k.paste_selection()
+        notices = timers() - before
+        self.assertTrue(notices)
+        k.close_menu(k.menu)
+        self.assertFalse(notices & timers())
+        self.assertFalse(self.error)
+
     def test_removed_selection_stays_out_of_preferences_after_late_events(self):
         k = self.k
         key = gui["CLIPBOARD_KEY"]
