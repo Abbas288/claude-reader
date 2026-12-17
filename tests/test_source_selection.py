@@ -431,6 +431,52 @@ class SourceSelection(ControllerTest):
             play.assert_called_once_with(from_start=True)
         self.assertIsNone(k.menu)
 
+    def test_tools_toggle_in_place_without_losing_source_or_keyboard_focus(self):
+        k = self.k
+        k.close_menu(k.menu)
+        bindings = {}
+        bind = tk.Toplevel.bind
+        def capture(widget, event, callback, *args, **kwargs):
+            bindings[event] = callback
+            return bind(widget, event, callback, *args, **kwargs)
+        self.tabs.tabs.update({f"{n}:{n}": f"Report {n}" for n in range(20)})
+        with patch.object(tk.Toplevel, "bind", capture):
+            k.open_menu(170, 170)
+        k.root.update()
+        menu = k.menu
+        frame = menu.winfo_children()[0]
+        table = frame.winfo_children()[0]
+        more = table.grid_slaves(row=0, column=0)[0]
+        self.assertIsInstance(more, tk.Button)
+        self.assertTrue(more.cget("image"))
+        self.assertTrue(more.bind("<Return>"))
+        self.assertTrue(more.bind("<FocusIn>"))
+        self.assertIn("<Shift-F10>", bindings)
+        def tools():
+            return {button.cget("text") for row in frame.winfo_children()[1:] if row.winfo_ismapped()
+                    for button in row.winfo_children() if isinstance(button, tk.Button)}
+        self.assertFalse(tools())
+        focused = self.button("Report 15")
+        surface = focused.master.master
+        surface.yview_moveto(.5)
+        k.root.update()
+        view = surface.yview()
+        with patch.object(menu, "focus_displayof", return_value=focused), patch.object(
+                tk.Misc, "focus_force") as force:
+            self.assertEqual(bindings["<Shift-F10>"](None), "break")
+            k.root.update()
+            self.assertIn("Paste", tools())
+            self.assertIs(self.button("Report 15"), focused)
+            self.assertEqual(view, surface.yview())
+            self.assertIs(k.menu, menu)
+            force.assert_not_called()
+            more.invoke()
+            k.root.update()
+            self.assertFalse(tools())
+            self.assertEqual(view, surface.yview())
+        self.assertEqual(k.selected, self.other)
+        self.assertFalse(self.error)
+
     def test_hover_menu_closes_after_prefetch_dialog_without_taking_focus(self):
         k = self.k
         k.close_menu(k.menu)

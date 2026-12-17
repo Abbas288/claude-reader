@@ -2239,8 +2239,8 @@ class Controller:
         status_labels = {"off": "Off", "on": "Waiting for text", "loading": "Preparing",
                          "playable": "Playable", "ready": "Ready", "error": "Failed"}
         icons = {}
-        for shape in ("window", "download", *status_labels):
-            color = "#bbbbbb" if shape in ("window", "download", "off", "on") else "#ffffff"
+        for shape in ("tools", "download", *status_labels):
+            color = "#bbbbbb" if shape in ("download", "off", "on") else "#ffffff"
             icons[shape] = tk.PhotoImage(master=menu, data=menu_icon_data(shape, self.scale, color), format="png")
         menu_tip = tip_timer = None
 
@@ -2287,12 +2287,16 @@ class Controller:
                 widget.bind("<FocusIn>", schedule, add="+")
                 widget.bind("<FocusOut>", hide_menu_tip, add="+")
 
-        for column, (shape, heading) in enumerate((("window", "Window"), ("download", "Prefetch"))):
-            header_icon = tk.Label(table, text=heading, image=icons[shape], compound="none", bg=bg,
-                            bd=0, padx=spaces if column == 0 else 0, pady=icon_margin)
-            header_icon.grid(row=0, column=column, sticky="w" if column == 0 else "ew",
-                             padx=(spaces, 0) if column == 0 else 0)
-            attach_menu_tip(header_icon, self.audio_status_text if heading == "Prefetch" else lambda: "Source")
+        more = tk.Button(table, text="Tools", image=icons["tools"], command=lambda: toggle_tools(),
+                         cursor="hand2", relief="flat", bg=selection if actions else bg,
+                         activebackground=pressed_color, highlightthickness=1, highlightbackground=bg,
+                         highlightcolor="#8c8c8c", width=round(24*self.scale), height=round(14*self.scale)-2, bd=0)
+        more.grid(row=0, column=0, sticky="w")
+        more.bind("<Return>", lambda e: toggle_tools())
+        attach_menu_tip(more, lambda: ("Hide" if actions else "Show") + " tools · Shift+F10", focus_tip=True)
+        prefetch = tk.Label(table, text="Prefetch", image=icons["download"], bg=bg, bd=0, pady=icon_margin)
+        prefetch.grid(row=0, column=1, sticky="ew")
+        attach_menu_tip(prefetch, self.audio_status_text)
         tk.Frame(table, bg="#272727", height=1).grid(row=1, column=0, columnspan=2, sticky="ew",
                                                      padx=icon_margin, pady=(0, icon_margin))
         surface = tk.Canvas(table, bg=bg, bd=0, highlightthickness=0, takefocus=False)
@@ -2486,7 +2490,10 @@ class Controller:
             attach_menu_tip(button, lambda: tips, focus_tip=True)
             return button
 
-        if actions:
+        restart = source_actions = remove = None
+
+        def build_tools():
+            nonlocal restart, source_actions
             for name in ("Name", "Paste", "Folder", "Corner", "Help", "Quit", "Restart", "Remove selection"):
                 icons[name] = tk.PhotoImage(master=menu, data=menu_icon_data(name, self.scale*1.14, fg),
                                             format="png")
@@ -2501,7 +2508,6 @@ class Controller:
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=icon_margin)
             tools = tk.Frame(frame, bg=bg)
             tools.pack(fill="x", pady=icon_margin)
-            remove = None
             for i, (label, command, tips) in enumerate((
                     ("Name", self.toggle_size, "Show source name" if self.compact else "Hide source name"),
                     ("Paste", self.paste_selection, "Read clipboard locally · Ctrl+V"),
@@ -2512,6 +2518,32 @@ class Controller:
                 button = menu_button(tools, label, command, tips, i)
                 button.configure(pady=icon_margin)
                 tools.columnconfigure(i, uniform="tools", weight=1)
+
+        def toggle_tools(event=None):
+            nonlocal actions, via_hover, remove
+            hide_menu_tip()
+            actions = not actions
+            more.configure(bg=selection if actions else bg)
+            if via_hover:
+                via_hover = False
+                more.focus_force()
+            if actions:
+                build_tools()
+            else:
+                focus = menu.focus_displayof()
+                if focus is not None and focus not in source_buttons.values() and focus not in controls.values():
+                    more.focus_set()
+                for row in frame.winfo_children():
+                    if row is not table:
+                        row.destroy()
+                remove = None
+            refresh_list(False)
+            self.place_popup(menu)
+            return "break"
+
+        if actions:
+            build_tools()
+        menu.bind("<Shift-F10>", toggle_tools)
 
         def refresh_list(changed, follow_selection=False):
             nonlocal listed, displayed_selection, pending_update, remove
@@ -2537,7 +2569,7 @@ class Controller:
                     children.destroy()
                 source_buttons.clear()
                 controls.clear()
-                left = icons["window"].width() if listed else self.text_font.measure("No responses yet")
+                left = more.winfo_reqwidth() if listed else self.text_font.measure("No responses yet")
                 symbol = max(1, self.text_font.measure("0"))
                 for i, (key, name) in enumerate(listed):
                     if self.text_font.measure(name) > 24*symbol:
@@ -2594,15 +2626,14 @@ class Controller:
                 if rebuild or changed or follow_selection:
                     paint_row(key)
             if actions:
-                if selection_changed or rebuild:
-                    if remove is not None and selection_changed:
-                        hide_menu_tip()
-                        remove.destroy()
-                        remove = None
-                    if remove is None and self.selected in self._web_sources:
-                        remove = menu_button(source_actions, "Remove selection",
-                                             lambda key=self.selected: self.remove_web_source(key),
-                                             "Remove selection and audio · Del", 1)
+                if remove is not None and selection_changed:
+                    hide_menu_tip()
+                    remove.destroy()
+                    remove = None
+                if remove is None and self.selected in self._web_sources:
+                    remove = menu_button(source_actions, "Remove selection",
+                                         lambda key=self.selected: self.remove_web_source(key),
+                                         "Remove selection and audio · Del", 1)
                 enabled = self.has_response()
                 state = "normal" if enabled else "disabled"
                 if str(restart.cget("state")) != state:
@@ -2637,6 +2668,8 @@ class Controller:
             def follow_pointer():
                 nonlocal latest, pointer_timer
                 pointer_timer = None
+                if not via_hover:
+                    return
                 px, py = self.root.winfo_pointerxy()
                 rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
                 mx, my = menu.winfo_rootx(), menu.winfo_rooty()

@@ -171,10 +171,8 @@ def _menu_shape(shape, x, y):
     if shape in ("play", "pause"):
         symbol = _symbol("playing" if shape == "pause" else "idle", x, y)
         return max(math.hypot(x, y) - 11, -symbol)
-    if shape == "window":
-        screen = abs(_rounded_rect(x, y+1.6, 5.2, 3.4, 1.25))-.56
-        stand = min(_line(x,y,0,2,0,4.7), _line(x,y,-2.4,4.7,2.4,4.7))-.56
-        return min(screen, stand)
+    if shape == "tools":
+        return min(math.hypot(abs(x)-4.5, y), math.hypot(x, y))-1.3
     if shape == "download":
         stroke = ((0,-5,0,1.3), (-2.4,-1.2,0,1.3), (0,1.3,2.4,-1.2),
                   (-4.65,2.35,-4.65,4.55), (-4.65,4.55,4.65,4.55), (4.65,4.55,4.65,2.35))
