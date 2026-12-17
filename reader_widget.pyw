@@ -676,7 +676,7 @@ class Player:
                 if self._gen != gen:
                     return
                 self._duration = duration or None
-                if self.state != "playing" or self.speed != 1:
+                if self.state != "playing" or self.speed != 1 or stream.active:
                     return
             offset = boundaries[-1]
             if not (index == len(files)-1 and 0 < offset < duration and len(clips) > len(files)):
@@ -697,6 +697,8 @@ class Player:
 
         task.add_done_callback(on_ready)
         try:
+            if self.speed != 1 and not self._paused:
+                stream.start_opening()
             if clips and not task.done():
                 # Playback can join a prefetch already several clips ahead.
                 buffered = sum(mp3_duration(file) for group in clips.values() for file in group)
@@ -861,7 +863,7 @@ class Player:
                             seeking = self._target_ms is not None or bool(self._jump_ms)
                             freeze = self._paused
                         restart = seeking or target_speed != speed
-                        if restart and heard and not freeze and not seeking and target_speed != 1:
+                        if restart and heard and not freeze and not seeking:
                             restart = await stream.prime(mp3, position, target_speed)
                         elif heard and stream.staged and (seeking or target_speed == speed):
                             await stream.discard()
@@ -893,6 +895,8 @@ class Player:
                     await asyncio.gather(pump, return_exceptions=True)
         except tempo_audio.TempoUnavailable as error:
             reader_hook.log(f"Returning to normal speed: {error!r}")
+            stream.active = False
+            await stream.discard()
             with self._lock:
                 if self._gen == gen and self.speed == speed:
                     self.speed = 1.0
@@ -900,7 +904,7 @@ class Player:
 
     async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0, prepared=None, stream=None):
         speed = self.speed
-        if speed != 1:
+        if speed != 1 or (stream is not None and stream.active):
             if prepared is not None:
                 reader_hook.mci(f"close {prepared[0]}")
             return await self._play_tempo(gen, mp3, index, modified_at, start, base, speed, stream)

@@ -160,6 +160,7 @@ class Playback:
         self.stack = ExitStack()
         self.opening = None
         self.staged = None
+        self.active = False
 
     def start_opening(self):
         if self.opening is None:
@@ -208,6 +209,7 @@ class Playback:
     async def output(self):
         self.start_opening()
         device = await asyncio.shield(self.opening)
+        self.active = True
         try:
             yield device
         finally:

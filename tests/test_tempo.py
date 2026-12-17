@@ -140,7 +140,9 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
                 await wait_for_playback(lambda: len(device.calls) == 3)
                 self.assertEqual(device.calls[-1], (self.path, 17000, .75))
                 p.set_speed(1)
-                await wait_for_playback(lambda: "seek reader0_0 to 17000" in self.commands)
+                await wait_for_playback(lambda: len(device.calls) == 4 or "seek reader0_0 to 17000" in self.commands)
+                self.assertEqual(device.calls[-1], (self.path, 17000, 1))
+                self.assertEqual(self.commands.count("play reader0_0"), 1)
                 self.assertEqual(device.closed, 0)
                 self.assertEqual(device.resets, 3)
                 synthesize.assert_not_called()
@@ -148,6 +150,21 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
                 p.stop()
                 await job
             self.assertEqual(device.closed, 1)
+
+    async def test_device_can_open_while_waiting_for_the_first_clip(self):
+        req = gui["AudioRequest"]("A", 1, "Sample")
+        ready = asyncio.get_running_loop().create_future()
+        self.player.set_speed(1.5)
+        with patch.object(gui["tempo_audio"], "WaveOutput", return_value=self.device) as create:
+            job = asyncio.create_task(self.player._run_playback(0, req, ready, {}, asyncio.Event()))
+            try:
+                await asyncio.sleep(.1)
+                create.assert_called_once()
+                self.assertFalse(self.device.calls)
+            finally:
+                self.player.stop()
+                await job
+            self.assertEqual(self.device.closed, 1)
 
     async def test_unavailable_decoder_returns_to_normal_speed_at_the_same_position(self):
         self.player.set_speed(1.75)
