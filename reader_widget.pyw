@@ -1951,7 +1951,7 @@ class Controller:
                 ("Find source", "Type in list"),
                 ("Prefetch column", "→ in list"),
                 ("Remove selection", "Del in list"),
-                ("All controls", "Shift+F10"),
+                ("Sources and tools", "Shift+F10"),
                 ("Stop", "End"),
                 ("Close menu", "Esc")), 1):
             tk.Label(frame, text=name, bg=bg, fg="#c8c8c8", font=self.text_font).grid(
@@ -2433,7 +2433,7 @@ class Controller:
 
         menu.bind("<MouseWheel>", scroll)
 
-        def menu_button(row, label, command, tips, column, row_index=0, selected=False):
+        def menu_button(row, label, command, tips, column, row_index=0):
             def activate():
                 self.close_menu(menu)
                 command()
@@ -2443,9 +2443,6 @@ class Controller:
                               highlightcolor="#8c8c8c", font=self.text_font, cursor="hand2")
             if label in icons:
                 button.configure(image=icons[label], compound="none")
-            elif selected:
-                button.configure(image=icons["selected"], compound="center", padx=0, pady=0,
-                                 fg=bg, activeforeground=bg, activebackground=bg)
             button.grid(row=row_index, column=column, sticky="nsew")
             row.columnconfigure(column, weight=1)
             def enter(e):
@@ -2456,30 +2453,17 @@ class Controller:
             return button
 
         if actions:
-            icons["selected"] = tk.PhotoImage(master=menu, data=menu_icon_data("pill", self.scale, fg),
-                                              format="png")
             for name in ("Name", "Paste", "Folder", "Corner", "Help", "Quit", "Restart"):
                 icons[name] = tk.PhotoImage(master=menu, data=menu_icon_data(name, self.scale*1.14, fg),
                                             format="png")
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=2)
-            transport = tk.Frame(frame, bg=bg)
-            transport.pack(fill="x")
-            play = menu_button(transport, "Restart", lambda: self.play_pause(from_start=True),
-                              "Restart latest response", 0)
-            jumps = [menu_button(transport, label, lambda s=step: self.player.jump_by(s), tip, i)
-                     for i, (step, label, tip) in enumerate(((-10, "−10 s", "Back 10 seconds"),
-                                                           (10, "+10 s", "Forward 10 seconds")), 1)]
-            autoplay = menu_button(transport, "Autoplay", self.toggle_autoplay,
-                                   "Disable autoplay" if self.autoplay else "Enable autoplay", 3)
+            source_actions = tk.Frame(frame, bg=bg)
+            source_actions.pack(fill="x")
+            restart = menu_button(source_actions, "Restart", lambda: self.play_pause(from_start=True),
+                                  "Restart latest response", 0)
+            autoplay = menu_button(source_actions, "Autoplay", self.toggle_autoplay,
+                                   "Disable autoplay" if self.autoplay else "Enable autoplay", 1)
             autoplay.configure(image=icons["on" if self.autoplay else "off"], compound="right", padx=icon_margin)
-            speed_row = tk.Frame(frame, bg=bg)
-            speed_row.pack(fill="x")
-            for i, speed in enumerate(SPEEDS):
-                label = f"{speed:g}×"
-                menu_button(speed_row, label, lambda f=speed: self.choose_speed(f),
-                          f"Playback speed {label}", i%3, i//3, speed == self.player.speed)
-                speed_row.columnconfigure(i % 3, uniform="speeds")
-                speed_row.rowconfigure(i // 3, uniform="speeds")
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=icon_margin)
             tools = tk.Frame(frame, bg=bg)
             tools.pack(fill="x", pady=icon_margin)
@@ -2586,11 +2570,10 @@ class Controller:
                                              lambda key=self.selected: self.remove_web_source(key),
                                              "Remove this selection and its audio", 0, 1)
                         remove.grid_configure(columnspan=6)
-                active = self.player.state in ("playing", "loading", "paused")
-                for button, enabled in ((play, self.has_response()), (jumps[0], active), (jumps[1], active)):
-                    if (str(button.cget("state")) == "disabled") == enabled:
-                        button.configure(state="normal" if enabled else "disabled",
-                                         cursor="hand2" if enabled else "arrow")
+                enabled = self.has_response()
+                state = "normal" if enabled else "disabled"
+                if str(restart.cget("state")) != state:
+                    restart.configure(state=state, cursor="hand2" if enabled else "arrow")
             if rebuild or (actions and selection_changed):
                 self.place_popup(menu)
             if restored_focus:

@@ -351,30 +351,31 @@ class SourceSelection(ControllerTest):
         table = frame.winfo_children()[0]
         tools = {w.cget("text"): w for row in frame.winfo_children()[1:]
                  for w in row.winfo_children() if isinstance(w, tk.Button)}
-        for label in ("Name", "Folder", "Corner", "Help", "Quit"):
+        for label in ("Restart", "Autoplay", "Name", "Paste", "Folder", "Corner", "Help", "Quit"):
             control = tools[label]
             self.assertTrue(control.cget("image"))
             self.assertTrue(control.bind("<FocusIn>"))
             self.assertTrue(control.bind("<Enter>"))
             self.assertTrue(control.bind("<Return>"))
-        self.assertIn("Autoplay", tools)
-        self.assertTrue(tools["1×"].cget("image"))
-        self.assertEqual(str(tools["+10 s"].cget("state")), "disabled")
-        k.player._state = "playing"
+        self.assertFalse([label for label in tools if label.endswith("×")])
+        self.assertTrue({"−10 s", "+10 s", "−", "+"}.isdisjoint(tools))
+        restart = tools["Restart"]
+        with patch.object(k, "has_response", return_value=False):
+            k._refresh_menu(False)
+            self.assertEqual(str(restart.cget("state")), "disabled")
+            self.assertEqual(str(restart.cget("cursor")), "arrow")
         k._refresh_menu(False)
-        self.assertEqual(str(tools["+10 s"].cget("state")), "normal")
-        k.player.stop()
-        k._refresh_menu(False)
-        self.assertEqual(str(tools["+10 s"].cget("state")), "disabled")
+        self.assertEqual(str(restart.cget("state")), "normal")
+        self.assertEqual(str(restart.cget("cursor")), "hand2")
         header = table.grid_slaves(row=0, column=1)[0]
         control = self.button("Off")
         center = lambda b: b.winfo_rootx() + b.winfo_width() / 2
         self.assertAlmostEqual(center(header), center(control), delta=1)
         self.assertLessEqual(abs(frame.winfo_rootx() + frame.winfo_width() -
                                  control.winfo_rootx() - control.winfo_width()), 8*k.scale)
-        with patch.object(k, "save"):
-            tools["1.5×"].invoke()
-        self.assertEqual(k.player.speed, 1.5)
+        with patch.object(k, "play_pause") as play:
+            restart.invoke()
+            play.assert_called_once_with(from_start=True)
         self.assertIsNone(k.menu)
 
     def test_prefetch_status_changes_without_rebuilding_the_list(self):

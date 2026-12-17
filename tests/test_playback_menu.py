@@ -81,9 +81,19 @@ class PlaybackMenu(unittest.TestCase):
             reset.invoke()
             self.assertEqual(k.player.speed, 1)
             self.assertEqual(reset.cget("text"), "1×")
+            for label, speeds in (("−", (.75,)), ("+", (1, 1.25, 1.5, 1.75, 2))):
+                for speed in speeds:
+                    buttons[label].invoke()
+                    self.assertEqual(k.player.speed, speed)
+                    self.assertEqual(reset.cget("text"), f"{speed:g}×")
+                self.assertEqual(str(buttons[label].cget("state")), "disabled")
+            reset.invoke()
+            self.assertEqual(k.player.speed, 1)
             self.assertIs(k.menu,menu)
             buttons["−10 s"].invoke()
             self.assertEqual(k.player._jump_ms,-10000)
+            buttons["+10 s"].invoke()
+            self.assertEqual(k.player._jump_ms, 0)
             k.player.stop()
             k.has_response = lambda: False
             k._refresh_menu(False)
