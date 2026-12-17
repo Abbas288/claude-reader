@@ -675,7 +675,7 @@ class Player:
                 if self._gen != gen:
                     return
                 self._duration = duration or None
-                if self.state != "playing":
+                if self.state != "playing" or self.speed != 1:
                     return
             offset = boundaries[-1]
             if not (index == len(files)-1 and 0 < offset < duration and len(clips) > len(files)):
@@ -809,7 +809,88 @@ class Player:
                         self._source = None
                     self._wake_engine()
 
+    def _mark_heard(self, gen, modified_at):
+        with self._lock:
+            if self._gen == gen:
+                if self._state == "loading" and modified_at is not None:
+                    self.listened.put((self._source, modified_at))
+                self._state = "playing"
+
+    async def _play_tempo(self, gen, mp3, index, modified_at, start, base, speed):
+        """Use source milliseconds for navigation, independent of the output clock."""
+        length = mp3_duration(mp3)
+        position = length + start if start < 0 else start
+        try:
+            while True:
+                with self._lock:
+                    if self._gen != gen:
+                        return False
+                    if self._target_ms is not None:
+                        position = self._target_ms - base
+                        self._target_ms = None
+                    position += self._jump_ms
+                    self._jump_ms = 0
+                    self._position = max(0, base + position)
+                    if position < 0 and index:
+                        return -1, position
+                    if length and position >= length:
+                        return 1, position - length
+                    position = max(0, position)
+                    if self.speed != speed:
+                        return 0, position
+                    if not self._paused:
+                        break
+                await asyncio.sleep(.025)
+
+            origin = position
+            with tempo_audio.WaveOutput() as output:
+                pump = asyncio.create_task(output.pump(mp3, origin, speed))
+                paused = heard = False
+                try:
+                    while True:
+                        with self._lock:
+                            if self._gen != gen:
+                                return False
+                            restart = self.speed != speed or self._target_ms is not None or self._jump_ms
+                            freeze = self._paused or bool(restart)
+                        if freeze != paused:
+                            output.pause(freeze)
+                            paused = freeze
+                        if output.started:
+                            if not heard:
+                                self._mark_heard(gen, modified_at)
+                                heard = True
+                            position = origin + round(output.elapsed_ms() * speed)
+                            if length:
+                                position = min(length - 1, position)
+                            with self._lock:
+                                if self._gen == gen:
+                                    self._position = base + position
+                        if restart:
+                            # Re-enter the same clip. Leave pending seeks for the next iteration.
+                            return 0, position
+                        if pump.done():
+                            pump.result()
+                            if not heard and length - origin > 100:
+                                raise tempo_audio.TempoUnavailable("Decoder returned no audio")
+                            return True
+                        await asyncio.wait([pump], timeout=.025 if paused else .012)
+                finally:
+                    pump.cancel()
+                    await asyncio.gather(pump, return_exceptions=True)
+        except tempo_audio.TempoUnavailable as error:
+            reader_hook.log(f"Returning to normal speed: {error!r}")
+            with self._lock:
+                if self._gen == gen and self.speed == speed:
+                    self.speed = 1.0
+            return 0, position
+
     async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0, prepared=None):
+        speed = self.speed
+        if speed != 1:
+            if prepared is not None:
+                reader_hook.mci(f"close {prepared[0]}")
+            return await self._play_tempo(gen, mp3, index, modified_at, start, base, speed)
         if prepared is None:
             alias = f"{self.alias_prefix}{gen}_{index}"
             reader_hook.mci(f'open "{mp3}" type mpegvideo alias {alias}')
@@ -819,7 +900,6 @@ class Player:
                 start = 0
         try:
             started = heard = False
-            set_speed = 1.0
             length = mp3_duration(mp3)
             near_end = False
             deadline = 0
@@ -854,9 +934,10 @@ class Player:
                     started = False
                     near_end = False
                     next_sample = 0
-                if speed != set_speed:
-                    reader_hook.mci(f"set {alias} speed {round(speed * 1000)}")
-                    set_speed = speed
+                if speed != 1:
+                    if started and reader_hook.mci(f"status {alias} mode") == "playing":
+                        reader_hook.mci(f"pause {alias}")
+                    return 0, int(reader_hook.mci(f"status {alias} position"))
                 if not started:
                     if not paused:
                         reader_hook.mci(f"play {alias}")
@@ -888,11 +969,7 @@ class Player:
                         pass
                 if (status == "playing" or short_clip_finished) and not heard:
                     heard = True
-                    with self._lock:
-                        if self._gen == gen:
-                            if self._state == "loading" and modified_at is not None:
-                                self.listened.put((self._source, modified_at))
-                            self._state = "playing"
+                    self._mark_heard(gen, modified_at)
                 if status == "stopped" and heard:
                     return True
                 if paused and status == "playing":

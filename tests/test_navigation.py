@@ -1,7 +1,7 @@
 import asyncio
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from pathlib import Path
 from test_support import gui
 
@@ -143,21 +143,20 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         sp.toggle_pause()
         sp.jump_by(10)
         sp.set_speed(1.5)
-        commands=[]
-        def mci(row):
-            commands.append(row)
-            if row.endswith(" length"): return "20000"
-            if row.endswith(" position"): return "0"
-            if row.endswith(" mode"): return "playing"
-            return ""
-        with patch.object(gui["reader_hook"],"mci",mci):
-            job=asyncio.create_task(sp._play_clip(0,Path("1.mp3"),0,None))
-            await wait_for_playback(lambda: "seek reader0_0 to 10000" in commands)
-            self.assertIn("seek reader0_0 to 10000",commands)
-            self.assertFalse(any(c.startswith("play ") for c in commands))
-            sp.toggle_pause()
-            await wait_for_playback(lambda: "play reader0_0" in commands)
-            sp.stop()
-            await job
-            self.assertIn("set reader0_0 speed 1500",commands)
-            self.assertIn("play reader0_0",commands)
+        with patch.object(gui["reader_hook"], "mci") as mci, patch.dict(
+                gui, mp3_duration=lambda _: 20000), patch.object(gui["tempo_audio"], "WaveOutput") as output:
+            path = Path("1.mp3")
+            device = output.return_value.__enter__.return_value
+            device.pump = AsyncMock()
+            device.elapsed_ms.return_value = 0
+            job = asyncio.create_task(sp._play_clip(0, path, 0, None))
+            try:
+                await wait_for_playback(lambda: sp._position == 10000)
+                output.assert_not_called()
+                sp.toggle_pause()
+                self.assertTrue(await asyncio.wait_for(job, 2))
+                device.pump.assert_awaited_once_with(path, 10000, 1.5)
+                mci.assert_not_called()
+            finally:
+                sp.stop()
+                await asyncio.gather(job, return_exceptions=True)

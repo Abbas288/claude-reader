@@ -11,7 +11,7 @@ from audio_fakes import FakeAudio, gui, hook, wait_until
 
 class Playlist(unittest.IsolatedAsyncioTestCase):
     async def test_poll_more_precisely_only_near_the_end(self):
-        for position, speed, fast in ((2000, 1, False), (9950, 1, True), (9700, 2, True)):
+        for position, speed, fast in ((2000, 1, False), (9950, 1, True), (9700, 1, False)):
             with self.subTest(position=position, speed=speed):
                 player = gui["Player"]()
                 player.set_speed(speed)
@@ -108,25 +108,22 @@ class Playlist(unittest.IsolatedAsyncioTestCase):
         request = gui["AudioRequest"]("A", 1, "Four paragraphs.")
         ready = asyncio.get_running_loop().create_future()
         clips = {i: [f"part-{i}"] for i in range(4)}
-        commands = []
-
-        def mci(command):
-            commands.append(command)
-            if command.startswith('open "part-0"'):
+        with patch.object(hook, "mci") as mci, patch.object(gui["tempo_audio"], "WaveOutput") as output, patch.dict(
+                gui, mp3_duration=lambda file: 32000 if file == "full" else 8000):
+            job = asyncio.create_task(player._run_playback(0, request, ready, clips, asyncio.Event()))
+            try:
+                await asyncio.sleep(.06)
                 ready.set_result("full")
                 player.seek_to(20000)
-            if command.endswith(" length"):
-                return "32000" if any('open "full"' in c for c in commands) else "8000"
-            if command.startswith("seek "):
+                await asyncio.sleep(.1)
+                self.assertEqual(player.playback_time(), (20000, 32000))
+                self.assertEqual(player.state, "paused")
+                self.assertEqual(player.speed, 1.5)
+                output.assert_not_called()
+                mci.assert_not_called()
+            finally:
                 player.stop()
-            return ""
-
-        with patch.object(hook, "mci", mci), patch.dict(
-                gui, mp3_duration=lambda file: 32000 if file == "full" else 8000):
-            await asyncio.wait_for(player._run_playback(0, request, ready, clips, asyncio.Event()), 2)
-        self.assertIn("seek reader0_0 to 20000", commands)
-        self.assertIn("set reader0_0 speed 1500", commands)
-        self.assertFalse(any(c.startswith("play ") for c in commands))
+                await job
 
     async def test_retry_resumes_at_the_last_finished_clip(self):
         player = gui["Player"]()

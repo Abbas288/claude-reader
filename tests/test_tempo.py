@@ -9,6 +9,109 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from test_support import gui
+from test_navigation import wait_for_playback
+
+
+class ClockOutput:
+    def __init__(self):
+        self.started = self.paused = False
+        self.elapsed = 0
+        self.calls = []
+        self.closed = 0
+
+    def __enter__(self):
+        self.started = self.paused = False
+        self.elapsed = 0
+        return self
+
+    def __exit__(self, *exc):
+        self.closed += 1
+
+    async def pump(self, path, start, speed):
+        self.calls.append((path, start, speed))
+        self.started = True
+        await asyncio.sleep(30)
+
+    def elapsed_ms(self):
+        return self.elapsed
+
+    def pause(self, value):
+        self.paused = value
+
+
+class LiveTempo(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.player = gui["Player"]()
+        self.player._state, self.player._source = "loading", "A"
+        self.path = Path("sample.mp3")
+        self.device = ClockOutput()
+        self.commands = []
+        self.enterContext(patch.object(gui["tempo_audio"], "WaveOutput", return_value=self.device))
+        self.enterContext(patch.object(gui["reader_hook"], "mci", self.mci))
+        self.enterContext(patch.dict(gui, mp3_duration=lambda _: 30000))
+
+    def mci(self, command):
+        self.commands.append(command)
+        if command.endswith(" length"): return "30000"
+        if command.endswith(" mode"): return "playing"
+        if command.endswith(" position"): return "3500"
+        return ""
+
+    async def run_player(self):
+        req = gui["AudioRequest"]("A", 1, "Sample")
+        ready = asyncio.get_running_loop().create_future()
+        ready.set_result(self.path)
+        await self.player._run_playback(0, req, ready, {}, asyncio.Event())
+
+    async def test_live_speed_change_preserves_heard_position_pause_and_seek(self):
+        p, device = self.player, self.device
+        with patch.object(gui["reader_hook"], "synthesize") as synthesize:
+            job = asyncio.create_task(self.run_player())
+            try:
+                await wait_for_playback(lambda: p.state == "playing")
+                p.set_speed(2)
+                await wait_for_playback(lambda: device.calls or any(" speed " in c for c in self.commands))
+                self.assertFalse(any(" speed " in c for c in self.commands))
+                self.assertEqual(device.calls, [(self.path, 3500, 2)])
+                device.elapsed = 1000
+                await wait_for_playback(lambda: p.playback_time()[0] == 5500)
+                p.toggle_pause()
+                await wait_for_playback(lambda: device.paused)
+                p.set_speed(.75)
+                await asyncio.sleep(.08)
+                self.assertEqual(p.playback_time()[0], 5500)
+                self.assertEqual(len(device.calls), 1)
+                p.toggle_pause()
+                await wait_for_playback(lambda: len(device.calls) == 2)
+                self.assertEqual(device.calls[-1], (self.path, 5500, .75))
+                device.elapsed = 2000
+                await wait_for_playback(lambda: p.playback_time()[0] == 7000)
+                p.jump_by(10)
+                await wait_for_playback(lambda: len(device.calls) == 3)
+                self.assertEqual(device.calls[-1], (self.path, 17000, .75))
+                p.set_speed(1)
+                await wait_for_playback(lambda: "seek reader0_0 to 17000" in self.commands)
+                self.assertEqual(device.closed, 3)
+                synthesize.assert_not_called()
+            finally:
+                p.stop()
+                await job
+
+    async def test_unavailable_decoder_returns_to_normal_speed_at_the_same_position(self):
+        self.player.set_speed(1.75)
+        self.player.seek_to(4400)
+        failure = gui["tempo_audio"].TempoUnavailable("Could not open device")
+        with patch.object(self.device, "pump", side_effect=failure), patch.object(gui["reader_hook"], "log"):
+            job = asyncio.create_task(self.run_player())
+            try:
+                await wait_for_playback(lambda: self.player.state in ("playing", "error"))
+                self.assertEqual(self.player.speed, 1)
+                self.assertIn("seek reader0_0 to 4400", self.commands)
+                self.assertFalse(self.player._invalid_audio)
+            finally:
+                self.player.stop()
+                await job
+
 
 
 class TempoAudio(unittest.IsolatedAsyncioTestCase):
