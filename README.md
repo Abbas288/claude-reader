@@ -7,13 +7,19 @@ The interface, source code and developer documentation are in English. Speech ru
 ## What you can do
 
 - Hover over the arrow to pick a Windows Terminal tab, or click it to cycle through sources.
-- Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2×. A ring around Play shows progress once the duration is known.
+- Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2× while preserving voice pitch. A ring around Play shows progress once the duration is known.
 - Right-click Play to pause, resume or skip without leaving the menu. Click the speed value to reset to 1×. Click or drag the timeline to seek within the available audio, even while paused. A time such as **0:20+** means the first 20 seconds are ready and more audio is coming.
 - Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs or quit and reopen the player. Press Play to resume one of the last 16 unfinished Claude responses. Bookmarks store a source ID, timestamp, text hash and playback position. A changed answer starts at the beginning. Browser positions last only until you quit.
 - Enable prefetch per source or turn on autoplay for the selected source. In the download column, a clock means preparing, a play symbol means playback can start, a check means ready and an exclamation mark indicates a failure. Hover for details.
 - Select text in Edge or Chrome and choose **Read selection**. Return to the previous source to resume paused audio.
 - Copy text from any app, press **Ctrl+Alt+U**, then **Ctrl+V**. The clipboard button in the full menu does the same. Each paste replaces the previous Clipboard selection. Empty or oversized pastes leave playback alone.
+
+## Playback speed
+
+Press **−** or **+** in the player to change tempo and **0** to return to 1×. The player runs FFmpeg's `atempo` filter locally on the original recording. It keeps playing while the new tempo loads. Changing speed does not request new speech. Seeking and bookmarks use the original timeline.
+
+If FFmpeg or the Windows streaming device is unavailable, the player returns to 1× at the current position. Check that `ffmpeg.exe` is on PATH and restart the player.
 
 ## Privacy and voices
 
@@ -71,7 +77,7 @@ Start-Process (Join-Path $app 'Claude-reader.exe')
 
 ### Updating an existing installation
 
-Close the player and back up the existing app and hook files. To upgrade from 1.5 to 1.6, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged.
+Close the player and back up the existing app and hook files. To upgrade from 1.5 or 1.6 to 1.7, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged. If running from source, keep `tempo_audio.py` beside `reader_widget.pyw`.
 
 For versions before 1.5, also copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
 
@@ -139,7 +145,7 @@ To add the optional global stop shortcut, assign **Ctrl+Alt+Q** to a Windows Sta
 
 ## Tests
 
-With the virtual environment activated, build the two helpers and run the test suite. Tests use synthetic text, mocked speech and hidden windows.
+With the virtual environment activated, build the two helpers and run the test suite. Tests use synthetic text, mocked speech and hidden windows. The pitch test uses FFmpeg to process a 440 Hz tone at all six speeds without playing it through the speakers.
 
 ```powershell
 .\build.ps1 -TestsOnly
