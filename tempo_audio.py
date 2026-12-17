@@ -4,7 +4,7 @@ import asyncio
 import ctypes as ct
 import subprocess
 from collections import deque
-from contextlib import aclosing
+from contextlib import ExitStack, aclosing, asynccontextmanager
 
 
 RATE = 24_000
@@ -140,9 +140,41 @@ class WaveOutput:
         while self._drain():
             await asyncio.sleep(.01)
 
+    def reset(self):
+        _check(_winmm.waveOutReset(self.device))
+        self._drain(reset=True)
+        self.started = False
+
     def __exit__(self, *exc):
         try:
-            _check(_winmm.waveOutReset(self.device))
-            self._drain(reset=True)
+            if self.pending:
+                self.reset()
         finally:
             _check(_winmm.waveOutClose(self.device))
+
+
+class Playback:
+    """Share one Windows output across the clips and seeks in a recording."""
+
+    def __init__(self):
+        self.stack = ExitStack()
+        self.opening = None
+
+    def start_opening(self):
+        if self.opening is None:
+            self.opening = asyncio.create_task(asyncio.to_thread(self.stack.enter_context, WaveOutput()))
+
+    @asynccontextmanager
+    async def output(self):
+        self.start_opening()
+        device = await asyncio.shield(self.opening)
+        try:
+            yield device
+        finally:
+            device.reset()
+
+    async def close(self):
+        if self.opening is not None:
+            # Opening can finish after the user has already switched sources.
+            await asyncio.gather(self.opening, return_exceptions=True)
+            self.stack.close()

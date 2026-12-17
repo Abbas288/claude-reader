@@ -653,6 +653,7 @@ class Player:
 
     async def _run_playback(self, gen, request, task, clips, ready):
         state = "idle"
+        stream = tempo_audio.Playback()
         playlist = self._playlist(task, clips, ready)
         upcoming = None
         files = []
@@ -766,9 +767,9 @@ class Player:
                                 continue
                     if prepared is not None and files[index] == task.result():
                         device, prepared = prepared, None
-                        result = await self._play_clip(gen, files[index], index, request.modified_at, start, base, device)
+                        result = await self._play_clip(gen, files[index], index, request.modified_at, start, base, device, stream)
                     else:
-                        result = await self._play_clip(gen, files[index], index, request.modified_at, start, base)
+                        result = await self._play_clip(gen, files[index], index, request.modified_at, start, base, stream=stream)
                     if isinstance(result, tuple):
                         direction, start = result
                         index += direction
@@ -796,6 +797,10 @@ class Player:
                 upcoming.cancel()
                 await asyncio.gather(upcoming, return_exceptions=True)
             await playlist.aclose()
+            try:
+                await stream.close()
+            except tempo_audio.TempoUnavailable as error:
+                reader_hook.log(f"Could not release audio device: {error!r}")
             with self._lock:
                 if self._gen == gen:
                     if state == "error":
@@ -816,7 +821,7 @@ class Player:
                     self.listened.put((self._source, modified_at))
                 self._state = "playing"
 
-    async def _play_tempo(self, gen, mp3, index, modified_at, start, base, speed):
+    async def _play_tempo(self, gen, mp3, index, modified_at, start, base, speed, stream):
         """Use source milliseconds for navigation, independent of the output clock."""
         length = mp3_duration(mp3)
         position = length + start if start < 0 else start
@@ -843,7 +848,7 @@ class Player:
                 await asyncio.sleep(.025)
 
             origin = position
-            with tempo_audio.WaveOutput() as output:
+            async with stream.output() as output:
                 pump = asyncio.create_task(output.pump(mp3, origin, speed))
                 paused = heard = False
                 try:
@@ -885,12 +890,12 @@ class Player:
                     self.speed = 1.0
             return 0, position
 
-    async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0, prepared=None):
+    async def _play_clip(self, gen, mp3, index, modified_at, start=0, base=0, prepared=None, stream=None):
         speed = self.speed
         if speed != 1:
             if prepared is not None:
                 reader_hook.mci(f"close {prepared[0]}")
-            return await self._play_tempo(gen, mp3, index, modified_at, start, base, speed)
+            return await self._play_tempo(gen, mp3, index, modified_at, start, base, speed, stream)
         if prepared is None:
             alias = f"{self.alias_prefix}{gen}_{index}"
             reader_hook.mci(f'open "{mp3}" type mpegvideo alias {alias}')

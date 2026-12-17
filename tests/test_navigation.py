@@ -149,7 +149,8 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             device = output.return_value.__enter__.return_value
             device.pump = AsyncMock()
             device.elapsed_ms.return_value = 0
-            job = asyncio.create_task(sp._play_clip(0, path, 0, None))
+            stream = gui["tempo_audio"].Playback()
+            job = asyncio.create_task(sp._play_clip(0, path, 0, None, stream=stream))
             try:
                 await wait_for_playback(lambda: sp._position == 10000)
                 output.assert_not_called()
@@ -160,3 +161,4 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             finally:
                 sp.stop()
                 await asyncio.gather(job, return_exceptions=True)
+                await stream.close()

@@ -88,7 +88,7 @@ class Playlist(unittest.IsolatedAsyncioTestCase):
         clips = {i: [f"part-{i}"] for i in range(4)}
         played = []
 
-        async def play(gen, file, index, modified, start, base):
+        async def play(gen, file, index, modified, start, base, stream):
             played.append((file, start, base))
             if len(played) == 1:
                 ready.set_result("full")

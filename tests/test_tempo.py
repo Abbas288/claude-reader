@@ -18,6 +18,7 @@ class ClockOutput:
         self.elapsed = 0
         self.calls = []
         self.closed = 0
+        self.resets = 0
 
     def __enter__(self):
         self.started = self.paused = False
@@ -26,6 +27,11 @@ class ClockOutput:
 
     def __exit__(self, *exc):
         self.closed += 1
+
+    def reset(self):
+        self.started = self.paused = False
+        self.elapsed = 0
+        self.resets += 1
 
     async def pump(self, path, start, speed):
         self.calls.append((path, start, speed))
@@ -91,11 +97,13 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(device.calls[-1], (self.path, 17000, .75))
                 p.set_speed(1)
                 await wait_for_playback(lambda: "seek reader0_0 to 17000" in self.commands)
-                self.assertEqual(device.closed, 3)
+                self.assertEqual(device.closed, 0)
+                self.assertEqual(device.resets, 3)
                 synthesize.assert_not_called()
             finally:
                 p.stop()
                 await job
+            self.assertEqual(device.closed, 1)
 
     async def test_unavailable_decoder_returns_to_normal_speed_at_the_same_position(self):
         self.player.set_speed(1.75)
