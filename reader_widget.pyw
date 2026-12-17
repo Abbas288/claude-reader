@@ -28,6 +28,7 @@ APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
 import reader_hook  # noqa: E402
 import reader_paths
+import desktop_selection
 from reader_paths import AUDIO_CACHE, WEB_QUEUE
 import terminal_tabs as terminal
 import tempo_audio
@@ -43,7 +44,7 @@ if getattr(sys, "frozen", False):
     terminal.SESSIONS = reader_paths.session_dir(APP_DIR)
 
 PREFERENCES = APP_DIR / "reader_preferences.json"
-SELECTION_LIMIT = 200_000
+SELECTION_LIMIT = desktop_selection.LIMIT
 CLIPBOARD_KEY = "web-local:clipboard"
 TEMPORARY_PREFIXES = ("web-local:", "web-sofie:")
 
