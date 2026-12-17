@@ -689,6 +689,51 @@ class Autoplay(ControllerTest):
 
 
 class Pause(ControllerTest):
+    def test_inactive_stop_preserves_bookmark_but_pending_selection_can_be_cancelled(self):
+        k = self.k
+        player = k.player
+        player._request = k.read_audio_request(self.other, k.sources[self.other])
+        player._position = 14300
+        k.switch_source(self.demo)
+        k.switch_source(self.other)
+        stop = SimpleNamespace(x=k.width-6, y=k.height//2, x_root=200, y_root=150)
+        with patch.object(k.desktop_reader, "cancel") as cancel, patch.object(k.surface, "show") as show:
+            k.on_motion(stop)
+            k.on_press(stop)
+            k.on_release(stop)
+            self.assertIn("0:14", k.tooltip_text("play"))
+            self.assertFalse(show.call_args.args[0].can_stop)
+            self.assertEqual(str(k.backdrop.cget("cursor")), "arrow")
+            cancel.assert_not_called()
+            k.desktop_reader._result = (None, ("ok", "Example"))
+            k.redraw()
+            self.assertTrue(show.call_args.args[0].can_stop)
+            self.assertEqual(str(k.backdrop.cget("cursor")), "hand2")
+            k.on_press(stop)
+            k.on_release(stop)
+            cancel.assert_called_once()
+            self.assertIn("0:14", k.tooltip_text("play"))
+        self.assertFalse(self.error)
+
+    def test_disabled_play_can_still_drag_and_open_controls(self):
+        k = self.k
+        k.player.stop()
+        play = SimpleNamespace(x=k.width-round(36*k.scale), y=k.height//2, x_root=200, y_root=150)
+        with patch.object(k, "has_response", return_value=False), patch.object(k, "play_pause") as start:
+            k.on_motion(play)
+            self.assertEqual(str(k.backdrop.cget("cursor")), "arrow")
+            k.on_press(play)
+            k.on_release(play)
+            start.assert_not_called()
+            k.on_press(play)
+            play.x_root += 30
+            k.on_drag(play)
+            self.assertTrue(k.dragging)
+            k.on_release(play)
+            k.show_menu(play)
+            self.assertTrue(k.menu.bind("<space>"))
+            start.assert_not_called()
+
     def test_remaining_time_tracks_speed_and_waits_for_the_full_recording(self):
         k = self.k
         k.player._position, k.player._duration = 10000, 70001

@@ -41,6 +41,11 @@ class Reader:
         self._process = None
         self.busy = False
 
+    @property
+    def pending(self):
+        with self._lock:
+            return self.busy or self._result is not None
+
     def _interrupt(self):
         # Called under the lock. Only the worker waits for the process to exit.
         if self._process is not None:

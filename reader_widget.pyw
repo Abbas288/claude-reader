@@ -1161,7 +1161,8 @@ class Controller:
         self._closing = False
         self._refresh_timer = self._topmost_timer = None
         self.root.report_callback_exception = self.log_ui_error
-        self.root.configure(cursor="hand2")
+        self._cursor = "hand2"
+        self.root.configure(cursor=self._cursor)
         self.hand_cursor = user32.LoadCursorW(None, 32649)  # IDC_HAND
         self.root.title("Claude Reader")
         icon = Path(__file__).with_name("Claude-reader.ico")
@@ -1378,7 +1379,8 @@ class Controller:
     def stop_playback(self):
         self.desktop_reader.cancel()
         self.refresh_sources()
-        self.player.forget_position(self.selected)
+        if self.player.state in ("playing", "paused", "loading"):
+            self.player.forget_position(self.selected)
         self.reset_autoplay()
         if self.selected not in self.prefetch_sources:
             self._audio_requests.pop(self.selected, None)
@@ -1418,6 +1420,19 @@ class Controller:
         if x < self.layout.source_right * self.scale:
             return "source"
         return "play" if x < self.layout.play_right * self.scale else "stop"
+
+    def playback_actions(self, state, source):
+        active = state in ("playing", "paused", "loading")
+        return {"source": True,
+                "play": self.has_response() or (active and source == self.selected),
+                "stop": active or self._pending_autoplay is not None or self.desktop_reader.pending}
+
+    def update_cursor(self, actions):
+        cursor = "fleur" if self.dragging else "hand2" if actions.get(self.hover, True) else "arrow"
+        if cursor != self._cursor:
+            self._cursor = cursor
+            self.root.configure(cursor=cursor)
+            self.backdrop.configure(cursor=cursor)
 
     def set_hover(self, name):
         if name == self.hover:
@@ -1631,15 +1646,15 @@ class Controller:
             request = self._audio_requests.get(self.selected)
             if self._read_error == self.selected or self.player.prefetch_state(request) == "error":
                 button = "error"
-        active = state in ("playing", "paused", "loading")
-        can_play = self.has_response() or (own and active)
+        actions = self.playback_actions(state, source)
+        self.update_cursor(actions)
         progress = None
         if own and state in ("playing", "paused"):
             elapsed, duration = self.player.playback_time()
             if duration:
                 progress = round(100 * elapsed / duration)
-        view = ViewState("" if self.compact else self._label[1], button, can_play,
-                         active or self._pending_autoplay is not None, self.hover,
+        view = ViewState("" if self.compact else self._label[1], button, actions["play"],
+                         actions["stop"], self.hover,
                          self.press[-1] if self.press and not self.dragging else None, progress)
         self.surface.show(view)
 
@@ -2698,13 +2713,16 @@ class Controller:
 
     def on_motion(self, e):
         if self.press is None:
-            if self.hand_cursor:
-                user32.SetCursor(self.hand_cursor)
             self.set_hover(self.button_at(e.x, e.y))
+            if self.hand_cursor and self._cursor == "hand2":
+                user32.SetCursor(self.hand_cursor)
 
     def on_press(self, e):
         self.hide_tip()
-        self.press = (e.x_root, e.y_root, self.root.winfo_rootx(), self.root.winfo_rooty(), self.button_at(e.x, e.y))
+        name = self.button_at(e.x, e.y)
+        if not self.playback_actions(*self.player.status()).get(name):
+            name = None
+        self.press = (e.x_root, e.y_root, self.root.winfo_rootx(), self.root.winfo_rooty(), name)
         self.redraw()
 
     def on_drag(self, e):
@@ -2716,8 +2734,6 @@ class Controller:
                 self.dragging = True
                 if self.menu is not None:
                     self.close_menu(self.menu)
-                self.backdrop.configure(cursor="fleur")
-                self.root.configure(cursor="fleur")
                 self.redraw()
             self.move_widget(wx + e.x_root - x0, wy + e.y_root - y0)
 
@@ -2728,12 +2744,10 @@ class Controller:
         self.press = None
         dragged, self.dragging = self.dragging, False
         if dragged or abs(e.x_root - x0) + abs(e.y_root - y0) > round(4*self.scale):
-            self.backdrop.configure(cursor="hand2")
-            self.root.configure(cursor="hand2")
             self.rescale()
             self.keep_on_screen()
             self.save()
-        elif name == self.button_at(e.x, e.y):
+        elif name and name == self.button_at(e.x, e.y) and self.playback_actions(*self.player.status())[name]:
             if name == "source":
                 sources_changed = self.refresh_sources()
                 self.switch_source()
