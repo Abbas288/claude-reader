@@ -164,7 +164,8 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(any(" speed " in c for c in self.commands))
                 self.assertEqual(device.calls, [(self.path, 3500, 2)])
                 device.elapsed = 1000
-                await wait_for_playback(lambda: p.playback_time()[0] == 5500)
+                await wait_for_playback(lambda: p.playback_time()[0] > 3500)
+                self.assertEqual(p.playback_time()[0], 5500)
                 p.toggle_pause()
                 await wait_for_playback(lambda: device.paused)
                 p.set_speed(.75)
@@ -213,7 +214,8 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.device, "pump", side_effect=failure), patch.object(gui["reader_hook"], "log"):
             job = asyncio.create_task(self.run_player())
             try:
-                await wait_for_playback(lambda: self.player.state in ("playing", "error"))
+                await wait_for_playback(lambda: self.player.state != "loading" or job.done())
+                self.assertEqual(self.player.state, "playing")
                 self.assertEqual(self.player.speed, 1)
                 self.assertIn("seek reader0_0 to 4400", self.commands)
                 self.assertFalse(self.player._invalid_audio)
