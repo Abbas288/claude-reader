@@ -1916,14 +1916,14 @@ class Controller:
         else:
             self.open_menu(e.x_root, e.y_root, True)
 
-    def place_popup(self, menu):
+    def place_popup(self, menu, *, above=None):
         menu.update_idletasks()
         width, height = menu.winfo_reqwidth(), menu.winfo_reqheight()
         v, top, right, bottom = work_area(self.root)
         gap = max(1, round(6*self.scale))
         x = self.root.winfo_rootx() + (self.root.winfo_width() - width)//2
         y = self.root.winfo_rooty() - height - gap
-        if y < top:
+        if above is False or (above is None and y < top):
             y = self.root.winfo_rooty() + self.root.winfo_height() + gap
         x = max(v, min(right - width, x))
         y = max(top, min(bottom - height, y))
@@ -2145,6 +2145,12 @@ class Controller:
         for i, (code, label) in enumerate((("auto", "Auto"), ("sv", "SV"), ("en", "EN"))):
             choices[code] = button(2, i, label, lambda lang=code: self.choose_language(lang))
         timeline_row, draw_time = self.create_timeline(frame, bg, pad)
+        # Pick a side once at full height. The timeline grows away from the widget.
+        play.configure(image=icons["Play"])
+        timeline_row.pack(fill="x", pady=(pad, 0))
+        menu.update_idletasks()
+        above = self.root.winfo_rooty() - menu.winfo_reqheight() - round(6*self.scale) >= work_area(self.root)[1]
+        timeline_row.pack_forget()
         visible = False
         last_controls = None
 
@@ -2154,12 +2160,14 @@ class Controller:
             active = state in ("paused", "playing", "loading")
             if active != visible:
                 visible = active
-                if active:
+                if active and above:
                     timeline_row.pack(fill="x", before=controls, pady=(0, pad))
+                elif active:
+                    timeline_row.pack(fill="x", pady=(pad, 0))
                 else:
                     timeline_row.pack_forget()
                 if menu.winfo_ismapped():
-                    self.place_popup(menu)
+                    self.place_popup(menu, above=above)
             if active:
                 draw_time()
             can_play = active or self.has_response()
@@ -2191,7 +2199,7 @@ class Controller:
                     self.close_menu(menu)
         menu.bind("<FocusOut>", lambda e: menu.after_idle(leave))
         menu.bind("<Escape>", lambda e: self.close_menu(menu))
-        self.place_popup(menu)
+        self.place_popup(menu, above=above)
         menu.deiconify()
         menu.lift()
         self.bind_playback_keys(menu)

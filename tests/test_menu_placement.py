@@ -26,7 +26,7 @@ class Placement(unittest.TestCase):
             return m
         with patch.object(tk,"Toplevel",side_effect=hidden),patch.object(tk.Misc,"focus_force"):
             v,t,h,b=gui['work_area'](k.root)
-            for x,y in [(420,320),(v+3,t+2),(h-92,b-30)]:
+            for x,y in [(420,320),(v+3,t+2),(h-92,b-30),(v+100,t+100)]:
                 k.root.geometry(f"90x28+{x}+{y}")
                 k.root.update()
                 k.open_playback_menu()
@@ -34,8 +34,12 @@ class Placement(unittest.TestCase):
                 m=k.menu
                 v,t,h,b=gui["work_area"](k.root)
                 self.assertEqual(m.winfo_rootx(),max(v,min(h-m.winfo_width(),x+(90-m.winfo_width())//2)))
-                above=y-6-m.winfo_height()
-                self.assertEqual(m.winfo_rooty(),above if above>=t else y+28+6)
+                frame = m.winfo_children()[0]
+                play = next(w for row in frame.winfo_children() for w in row.winfo_children()
+                            if isinstance(w, tk.Button) and w.cget("text") == "Play")
+                anchor = play.winfo_rootx(), play.winfo_rooty()
+                gap = y - m.winfo_rooty() - m.winfo_height() if m.winfo_rooty() < y else m.winfo_rooty() - y - 28
+                self.assertEqual(gap, 6)
                 width = m.winfo_width()
                 k.player._state = "playing"
                 k.player._duration = 60000
@@ -43,9 +47,9 @@ class Placement(unittest.TestCase):
                 k._refresh_menu(False)
                 k.root.update()
                 self.assertEqual(m.winfo_width(), width)
+                self.assertEqual((play.winfo_rootx(), play.winfo_rooty()), anchor)
                 self.assertLessEqual(m.winfo_rooty()+m.winfo_height(), b)
                 self.assertGreaterEqual(m.winfo_rooty(), t)
-                frame = m.winfo_children()[0]
                 track = next(w for row in frame.winfo_children() for w in row.winfo_children()
                             if isinstance(w, tk.Canvas))
                 k.player._duration = None
@@ -86,4 +90,7 @@ class Placement(unittest.TestCase):
                 track.event_generate("<ButtonRelease-1>", x=5, y=4)
                 self.assertEqual(k.player.playback_time()[0], 2000)
                 k.player.stop()
+                k._refresh_menu(False)
+                k.root.update()
+                self.assertEqual((play.winfo_rootx(), play.winfo_rooty()), anchor)
                 k.close_menu(m)
