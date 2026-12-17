@@ -224,6 +224,27 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
 
 
 class TempoAudio(unittest.IsolatedAsyncioTestCase):
+    async def test_seek_during_startup_does_not_decode_minutes_of_skipped_audio(self):
+        audio = gui["tempo_audio"]
+        session = audio.Playback()
+        path = Path("sample.mp3")
+        offsets = []
+
+        async def blocks(file, start, speed):
+            offsets.append(start)
+            yield bytes(1920)
+
+        with patch.object(audio, "WaveOutput"), patch.object(audio, "pcm_blocks", blocks):
+            try:
+                await session.prime(path, 0, 1.5)
+                await asyncio.sleep(.01)
+                await session.prime(path, 120000, 1.5)
+                data = [block async for block in session.blocks(path, 120000, 1.5)]
+                self.assertEqual(offsets, [0, 120000])
+                self.assertEqual(data, [bytes(1920)])
+            finally:
+                await session.close()
+
     async def test_warm_decoder_skips_audio_already_heard_at_the_previous_speed(self):
         audio = gui["tempo_audio"]
         session = audio.Playback()

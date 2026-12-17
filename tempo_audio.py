@@ -175,10 +175,15 @@ class Playback:
             await asyncio.gather(first, return_exceptions=True)
             await blocks.aclose()
 
+    def _matches(self, path, position, speed):
+        # A long seek while the device is opening should seek the MP3 directly.
+        key, origin, _, _ = self.staged
+        return key == (path, speed) and 0 <= position - origin <= 3000
+
     async def prime(self, path, position, speed):
         """Start the incoming decoder while the previous speed is still playing."""
         self.start_opening()
-        if self.staged and (self.staged[0] != (path, speed) or position < self.staged[1]):
+        if self.staged and not self._matches(path, position, speed):
             await self.discard()
         if self.staged is None:
             blocks = pcm_blocks(path, position, speed)
@@ -187,7 +192,7 @@ class Playback:
         return self.opening.done() and self.staged[3].done()
 
     async def blocks(self, path, position, speed):
-        if self.staged and (self.staged[0] != (path, speed) or position < self.staged[1]):
+        if self.staged and not self._matches(path, position, speed):
             await self.discard()
         if not self.staged:
             async with aclosing(pcm_blocks(path, position, speed)) as rest:
