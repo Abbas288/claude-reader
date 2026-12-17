@@ -6,12 +6,49 @@ import wave
 from array import array
 from contextlib import aclosing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_support import gui
 
 
 class TempoAudio(unittest.IsolatedAsyncioTestCase):
+    async def test_output_limits_pending_audio_and_releases_it_on_stop(self):
+        audio = gui["tempo_audio"]
+        winmm = Mock()
+        for name in ("Open", "PrepareHeader", "Write", "UnprepareHeader", "Reset", "Close", "Pause", "Restart"):
+            getattr(winmm, "waveOut" + name).return_value = 0
+
+        def position(device, ptr, size):
+            ptr._obj.value = 2400
+            return 0
+
+        async def blocks(*args):
+            for _ in range(50):
+                yield bytes(audio.BLOCK_BYTES)
+
+        winmm.waveOutGetPosition.side_effect = position
+        with patch.object(audio, "_winmm", winmm), patch.object(audio, "pcm_blocks", blocks):
+            with audio.WaveOutput() as output:
+                task = asyncio.create_task(output.pump(Path("sample"), 0, 1.5))
+                try:
+                    await asyncio.sleep(.05)
+                    self.assertEqual(winmm.waveOutWrite.call_count, 6)
+                    self.assertEqual(output.elapsed_ms(), 100)
+                    output.pause(True)
+                    output.pause(False)
+                    winmm.waveOutPause.assert_called_once()
+                    winmm.waveOutRestart.assert_called_once()
+                    winmm.waveOutWrite.call_args_list[0].args[1]._obj.flags |= 1
+                    await asyncio.sleep(.05)
+                    self.assertEqual(winmm.waveOutWrite.call_count, 7)
+                    winmm.waveOutUnprepareHeader.assert_called_once()
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            winmm.waveOutReset.assert_called_once()
+            self.assertEqual(winmm.waveOutUnprepareHeader.call_count, 7)
+            winmm.waveOutClose.assert_called_once()
+
     async def test_real_audio_keeps_pitch_at_every_speed_and_after_seeking(self):
         # Use the same MP3 format as the local voices, with a known pitch.
         with tempfile.TemporaryDirectory() as folder:
