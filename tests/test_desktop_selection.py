@@ -74,7 +74,9 @@ class Capture(unittest.TestCase):
         self.module = gui["desktop_selection"]
         self.target = (0x123456789, 0x123456790)
         self.focus = self.enterContext(patch.object(self.module, "foreground", return_value=self.target))
-        self.run = self.enterContext(patch.object(self.module.subprocess, "run"))
+        self.spawn = self.enterContext(patch.object(self.module.subprocess, "Popen"))
+        self.process = self.spawn.return_value
+        self.process.returncode = 0
         self.reader = self.module.Reader()
         self.addCleanup(self.reader.close)
 
@@ -87,14 +89,15 @@ class Capture(unittest.TestCase):
 
     def test_only_reads_a_successful_bounded_selection_once(self):
         text = "Läs detta med åäö. Read only this. 🦊"
-        self.run.return_value = subprocess.CompletedProcess([], 0, text.encode())
+        self.process.communicate.return_value = text.encode(), None
         self.reader.request()
         self.assertEqual(self.finish(), ("ok", text))
         self.assertIsNone(self.reader.take())
-        args, kwargs = self.run.call_args
+        args, kwargs = self.spawn.call_args
         self.assertEqual(Path(args[0][0]).name, "SelectionBridge.exe")
         self.assertEqual(args[0][1:], [str(n) for n in self.target])
-        self.assertLessEqual(kwargs["timeout"], 3)
+        self.assertLessEqual(self.process.communicate.call_args.kwargs["timeout"], 3)
+        self.process.kill.assert_not_called()
         self.assertEqual(kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
         self.assertFalse(kwargs.get("shell"))
 
@@ -103,16 +106,20 @@ class Capture(unittest.TestCase):
                                      (3, b"long", "long"), (0, b"x"*200001, "long"),
                                      (0, b" ", "empty"), (0, bytes([255]), "unavailable")):
             with self.subTest(code=code, expected=expected):
-                self.run.return_value = subprocess.CompletedProcess([], code, data)
+                self.process.returncode = code
+                self.process.communicate.return_value = data, None
                 self.reader.request()
                 self.assertEqual(self.finish(), (expected, ""))
-        for error in (subprocess.TimeoutExpired("selection", 2), FileNotFoundError()):
-            self.run.side_effect = error
-            self.reader.request()
-            self.assertEqual(self.finish(), ("unavailable", ""))
+        self.process.communicate.side_effect = [subprocess.TimeoutExpired("selection", 2), (b"", None)]
+        self.reader.request()
+        self.assertEqual(self.finish(), ("unavailable", ""))
+        self.process.kill.assert_called_once()
+        self.spawn.side_effect = FileNotFoundError()
+        self.reader.request()
+        self.assertEqual(self.finish(), ("unavailable", ""))
 
     def test_focus_change_stop_and_quit_discard_stale_results(self):
-        self.run.return_value = subprocess.CompletedProcess([], 0, b"old")
+        self.process.communicate.return_value = b"old", None
         for action in ("focus", "cancel", "close"):
             self.focus.return_value = self.target
             self.reader.request()
@@ -121,17 +128,41 @@ class Capture(unittest.TestCase):
             else:
                 getattr(self.reader, action)()
             self.assertIsNone(self.finish())
-        self.run.reset_mock()
+        self.spawn.reset_mock()
         self.reader.request()
-        self.run.assert_not_called()
+        self.assertFalse(self.reader.busy)
+        self.spawn.assert_not_called()
+
+    def test_slow_provider_is_terminated_on_repeat_stop_and_quit(self):
+        for action in ("request", "cancel", "close"):
+            started, release = threading.Event(), threading.Event()
+            process = Mock(returncode=1)
+            def blocked(timeout):
+                started.set()
+                release.wait(2)
+                return b"", None
+            process.communicate.side_effect = blocked
+            process.kill.side_effect = release.set
+            fresh = Mock(returncode=0)
+            fresh.communicate.return_value = b"latest", None
+            with patch.object(self.module.subprocess, "Popen", side_effect=[process, fresh]):
+                try:
+                    self.reader.request()
+                    self.assertTrue(started.wait(1))
+                    getattr(self.reader, action)()
+                    self.assertTrue(release.wait(.25))
+                    process.kill.assert_called_once()
+                    self.assertEqual(self.finish(), ("ok", "latest") if action == "request" else None)
+                finally:
+                    release.set()
 
     def test_rapid_requests_keep_only_the_latest_without_blocking_hotkeys(self):
         started, release = threading.Event(), threading.Event()
-        def capture(args, **kwargs):
+        def capture(timeout):
             started.set()
             release.wait(2)
-            return subprocess.CompletedProcess([], 0, args[-1].encode())
-        self.run.side_effect = capture
+            return self.spawn.call_args.args[0][-1].encode(), None
+        self.process.communicate.side_effect = capture
         self.reader.request()
         self.assertTrue(started.wait(1))
         try:
@@ -139,8 +170,8 @@ class Capture(unittest.TestCase):
                 self.focus.return_value = (1, n)
                 self.reader.request()
             self.assertIsNone(self.reader.take())
-            self.assertEqual(self.run.call_count, 1)
+            self.assertEqual(self.spawn.call_count, 1)
         finally:
             release.set()
         self.assertEqual(self.finish(), ("ok", "29"))
-        self.assertEqual(self.run.call_count, 2)
+        self.assertEqual(self.spawn.call_count, 2)

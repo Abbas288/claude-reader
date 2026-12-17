@@ -30,21 +30,6 @@ def foreground():
     return None
 
 
-def capture(target):
-    try:
-        result = subprocess.run([str(BRIDGE), *map(str, target)], timeout=2.5,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.returncode:
-            return {1: "empty", 2: "protected", 3: "long", 4: "changed"}.get(result.returncode, "unavailable"), ""
-        text = result.stdout.decode("utf-8")
-    except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        return "unavailable", ""
-    if len(text) > LIMIT:
-        return "long", ""
-    return ("ok", text) if text.strip() else ("empty", "")
-
-
 class Reader:
     """Run at most one UI Automation client and coalesce repeated requests."""
 
@@ -53,18 +38,57 @@ class Reader:
         self._pending = self._result = None
         self._serial = 0
         self._closed = False
+        self._process = None
         self.busy = False
+
+    def _interrupt(self):
+        # Called under the lock. Only the worker waits for the process to exit.
+        if self._process is not None:
+            try:
+                self._process.kill()
+            except OSError:
+                pass  # The worker also enforces a deadline.
+            self._process = None
+
+    def _capture(self, serial, target):
+        try:
+            process = subprocess.Popen([str(BRIDGE), *map(str, target)],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+            with self._lock:
+                self._process = process
+                if serial != self._serial:
+                    self._interrupt()
+            try:
+                data, _ = process.communicate(timeout=2.5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                return "unavailable", ""
+            finally:
+                with self._lock:
+                    self._process = None
+            if process.returncode:
+                errors = {1: "empty", 2: "protected", 3: "long", 4: "changed"}
+                return errors.get(process.returncode, "unavailable"), ""
+            text = data.decode("utf-8")
+        except (OSError, UnicodeError):
+            return "unavailable", ""
+        if len(text) > LIMIT:
+            return "long", ""
+        return ("ok", text) if text.strip() else ("empty", "")
 
     def request(self):
         with self._lock:
             if self._closed:
                 return
             self._serial += 1
+            self._interrupt()
             self._result = None
             self._pending = self._serial, foreground()
             if not self.busy:
                 self.busy = True
-                threading.Thread(target=self._work, name="Read selection", daemon=True).start()
+                threading.Thread(target=self._work, name="Read selection", daemon=False).start()
 
     def _work(self):
         while True:
@@ -73,7 +97,7 @@ class Reader:
                     self.busy = False
                     return
                 (serial, target), self._pending = self._pending, None
-            result = capture(target) if target else ("empty", "")
+            result = self._capture(serial, target) if target else ("empty", "")
             with self._lock:
                 if serial == self._serial:
                     self._result = target, result
@@ -89,6 +113,7 @@ class Reader:
     def cancel(self, *, close=False):
         with self._lock:
             self._serial += 1
+            self._interrupt()
             self._pending = self._result = None
             self._closed |= close
 
