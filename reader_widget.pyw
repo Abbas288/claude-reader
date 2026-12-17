@@ -30,6 +30,7 @@ import reader_hook  # noqa: E402
 import reader_paths
 from reader_paths import AUDIO_CACHE, WEB_QUEUE
 import terminal_tabs as terminal
+import tempo_audio
 from widget_surface import MINI, NORMAL, WidgetSurface, ViewState, menu_icon_data, round_popup
 
 if getattr(sys, "frozen", False):
