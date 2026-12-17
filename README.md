@@ -1,8 +1,16 @@
 # Claude Reader
 
-A compact Windows player that reads Claude Code responses, browser selections and copied text aloud in Swedish and English. The floating controls stay above other windows. Playback starts as soon as the first audio clip is ready.
+A compact Windows player that reads selected text and Claude Code responses aloud in Swedish and English. The floating controls stay above other windows. Playback starts as soon as the first audio clip is ready.
 
 The interface, source code and developer documentation are in English. Speech rules live in `speech_sv.json` and `speech_en.json`. This is an independent community project.
+
+## Read from another app
+
+Select text and press **Ctrl+Alt+R** while the player is running. Keep the source app in focus. The player reads the selection locally without changing the clipboard. Each new selection replaces **Selection** in the source list. You can return to your previous source to resume playback.
+
+If another app has claimed the shortcut, the player tries **Ctrl+Alt+Shift+R**. Press **F1** in the player to check which shortcut is active.
+
+The app must expose selected text through Windows UI Automation. Password fields, images and some custom editors are unavailable. If a selection is readable only by copying, press **Ctrl+C**, then **Ctrl+Alt+U** and **Ctrl+V** to use the player’s separate Clipboard source.
 
 ## What you can do
 
@@ -23,7 +31,7 @@ If FFmpeg or the Windows streaming device is unavailable, the player returns to 
 
 ## Privacy and voices
 
-The player reads the clipboard only when you request it. Clipboard text (up to 200,000 characters) uses local speech only, even when Microsoft fallback is enabled in the browser. The player keeps the selection in memory and uses temporary audio files. Delete it from the source list or quit to clear it.
+The global shortcut queries the focused app only on request. It accepts up to 200,000 UTF-16 code units and discards results if the foreground window or focused control changes during capture. The player reads the clipboard only on a separate paste request. Both sources use local speech only, even when Microsoft fallback is enabled in the browser. The player keeps the text in memory and uses temporary audio files. Delete a source from the list or quit to clear it.
 
 Piper runs locally with NST for Swedish and Lessac for US English. The player can keep one local voice loaded for 30 seconds after a Claude response to speed up the next one. Browser selections use separate processes that close after synthesis.
 
@@ -44,7 +52,7 @@ python -m pip install -r requirements.txt
 .\build.ps1
 ```
 
-The build produces `dist\Claude-reader.exe`, `TerminalBridge.exe` and `browser\ReadSelection.exe`. The app bundles the Python runtime for the player. The Claude hook still uses your Python installation.
+The build produces `dist\Claude-reader.exe`, `TerminalBridge.exe`, `SelectionBridge.exe` and `browser\ReadSelection.exe`. The player bundles its Python runtime and `SelectionBridge.exe`. The Claude hook still uses your Python installation.
 
 ## Set up local speech
 
@@ -77,7 +85,7 @@ Start-Process (Join-Path $app 'Claude-reader.exe')
 
 ### Updating an existing installation
 
-Close the player and back up the existing app and hook files. To upgrade from 1.5 or 1.6 to 1.7, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged. If running from source, keep `tempo_audio.py` beside `reader_widget.pyw`.
+Close the player and back up the existing app and hook files. To upgrade from 1.5, 1.6 or 1.7 to 1.8, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged. If running from source, keep `tempo_audio.py`, `desktop_selection.py` and the compiled `SelectionBridge.exe` beside `reader_widget.pyw`.
 
 For versions before 1.5, also copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
 
@@ -120,7 +128,7 @@ The public key in the extension manifest keeps its ID stable for the local host 
 
 ## Keyboard controls
 
-Press **Ctrl+Alt+U** to bring up the player, then use these keys.
+Press **Ctrl+Alt+R** in another app to read selected text, or **Ctrl+Alt+U** to bring up the player and use these keys.
 
 | Key | Action |
 | --- | --- |
@@ -137,7 +145,7 @@ Press **Ctrl+Alt+U** to bring up the player, then use these keys.
 | Type a name | Focus a matching source in the list without changing playback |
 | Home / End, PgUp / PgDn in list | Move to the first or last source, or move by eight rows |
 | ← / → in list | Move between a source and its prefetch control |
-| Delete | Remove the focused browser selection in the source list |
+| Delete | Remove the focused temporary selection in the source list |
 | Shift+F10 | Open all controls |
 | F1 / Esc | Show help or close the menu |
 
@@ -145,7 +153,7 @@ To add the optional global stop shortcut, assign **Ctrl+Alt+Q** to a Windows Sta
 
 ## Tests
 
-With the virtual environment activated, build the two helpers and run the test suite. Tests use synthetic text, mocked speech and hidden windows. The pitch test uses FFmpeg to process a 440 Hz tone at all six speeds without playing it through the speakers.
+With the virtual environment activated, build the three helpers and run the test suite. Tests use synthetic text, mocked speech and hidden windows. The selection test uses an invisible WPF window and a private Windows message queue. It never registers global shortcuts. The pitch test uses FFmpeg to process a 440 Hz tone at all six speeds without playing it through the speakers.
 
 ```powershell
 .\build.ps1 -TestsOnly
