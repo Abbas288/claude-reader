@@ -49,6 +49,7 @@ internal static class SelectionFixture
                         int status = SelectionBridge.ReadSelection(element, root, out text);
                         if (status != expected[j] || text != (j == 0 ? selected : ""))
                             throw new Exception("Unexpected result for " + j + ": " + status + ", length " + text.Length);
+                        if (j == 0) SelectionBridge.WriteSelection(text);
                     }
                     if (GetForegroundWindow() == handle) throw new Exception("Reader took focus");
                     result = 0;

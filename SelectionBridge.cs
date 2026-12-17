@@ -58,6 +58,12 @@ internal static class SelectionBridge
         return 0;
     }
 
+    internal static void WriteSelection(string text)
+    {
+        var data = new UTF8Encoding(false).GetBytes(text);
+        using (var output = Console.OpenStandardOutput()) output.Write(data, 0, data.Length);
+    }
+
     [MTAThread]
     private static int Main(string[] args)
     {
@@ -76,8 +82,7 @@ internal static class SelectionBridge
             var current = AutomationElement.FocusedElement;
             if (current == null || !Automation.Compare(element, current)
                     || !IsCurrent(handle, new IntPtr(focus))) return 4;
-            Console.OutputEncoding = new UTF8Encoding(false);
-            Console.Write(text);
+            WriteSelection(text);
             return 0;
         } catch (Exception) {
             // Never copy data, dump provider exceptions or log selected text.

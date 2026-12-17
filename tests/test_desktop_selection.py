@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_support import gui, stage
 
@@ -24,6 +24,49 @@ class NativeSelection(unittest.TestCase):
                 completed = subprocess.run(args, capture_output=True, timeout=20,
                                            creationflags=subprocess.CREATE_NO_WINDOW)
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertEqual(completed.stdout, "Läs bara detta. Read only this. 🦊".encode())
+            self.check_hotkey_delivery(fixture)
+
+    def check_hotkey_delivery(self, fixture):
+        # Use a private Windows message queue. Never claim real shortcuts or inspect user windows.
+        module = gui["desktop_selection"]
+        api = Mock(wraps=gui["user32"])
+        api.RegisterHotKey = Mock(return_value=True)
+        api.UnregisterHotKey = Mock()
+        api.SetForegroundWindow = Mock()
+        controller = gui["Controller"].__new__(gui["Controller"])
+        controller._closing = False
+        controller._hotkey_focus = threading.Event()
+        controller._hotkey_thread = None
+        controller.desktop_reader = module.Reader()
+        controller.read_selection = Mock()
+        controller.show_tip = Mock()
+        with patch.dict(gui, user32=api), patch.object(module, "BRIDGE", fixture), \
+                patch.object(module, "foreground", return_value=(71, 72)):
+            worker = threading.Thread(target=controller._watch_hotkeys, args=(0,), daemon=True)
+            worker.start()
+            try:
+                deadline = time.monotonic() + 5
+                while controller._hotkey_thread is None and time.monotonic() < deadline:
+                    time.sleep(.005)
+                self.assertIsNotNone(controller._hotkey_thread)
+                self.assertTrue(api.PostThreadMessageW(controller._hotkey_thread, 0x0312, 2, 0))
+                while time.monotonic() < deadline:
+                    controller.receive_desktop_selection()
+                    if controller.read_selection.called or controller.show_tip.called:
+                        break
+                    time.sleep(.01)
+                controller.show_tip.assert_not_called()
+                controller.read_selection.assert_called_once_with(
+                    "web-local:selection", "Selection", "Läs bara detta. Read only this. 🦊")
+                api.SetForegroundWindow.assert_not_called()
+            finally:
+                controller._closing = True
+                if controller._hotkey_thread:
+                    api.PostThreadMessageW(controller._hotkey_thread, 0x0012, 0, 0)
+                worker.join(2)
+                controller.desktop_reader.close()
+            self.assertFalse(worker.is_alive())
 
 
 class Capture(unittest.TestCase):
