@@ -1178,6 +1178,8 @@ class Controller:
         self._web_requests = {}
         self.desktop_reader = desktop_selection.Reader()
         self.selection_shortcut = "Ctrl+Alt+R"
+        self.player_shortcut = "Ctrl+Alt+U"
+        self._notice = None
         self.terminal_watcher = terminal_watcher
         self.preferences = self.load_preferences()
         self._claude_player.restore_positions(self.preferences.get("bookmarks"))
@@ -1441,6 +1443,7 @@ class Controller:
             if user32.RegisterHotKey(None, 1, modifiers, ord("U")):
                 registered.add(1)
             else:
+                self.player_shortcut = None
                 reader_hook.log("Could not register Ctrl+Alt+U.")
             for extra, label in ((0, "Ctrl+Alt+R"), (4, "Ctrl+Alt+Shift+R")):
                 if user32.RegisterHotKey(None, 2, modifiers | extra, ord("R")):
@@ -1552,33 +1555,46 @@ class Controller:
         text = f"Prefetch · {states['ready']}/{len(selected_sources)} ready"
         return f"{text} · {states['error']} failed" if states["error"] else text
 
-    def show_tip(self, name):
+    def show_tip(self, name, notice=None):
+        if notice:
+            self.hide_tip()
         self._tooltip_timer = None
-        if self.hover != name or self.tips or self.press or self.menu:
+        if (not notice and self.hover != name) or self.tips or self.press or self.menu:
             return
         t = tk.Toplevel(self.root)
+        t.withdraw()
         t.overrideredirect(True)
         t.attributes("-topmost", True)
         self.tips = t
+        self._notice = notice
         self._tooltip_label = tk.Label(t, bg="#242424", fg="white", padx=round(8*self.scale), pady=round(4*self.scale), justify="left",
                                   wraplength=round(280 * self.scale), font=self.text_font)
         self._tooltip_label.pack()
+        t.update_idletasks()
+        hwnd = window_handle(t)
+        user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x08000000)  # WS_EX_NOACTIVATE
         self.update_tip()
+        t.deiconify()
+        if notice:
+            self._tooltip_timer = self.root.after(2800, self.hide_tip)
 
     def update_tip(self):
         t = self.tips
-        if t is None or self.hover is None:
+        if t is None or (self.hover is None and not self._notice):
             return
-        text = self.tooltip_text(self.hover)
-        if self.hover == "play":
-            text += "\nKeyboard: Ctrl+Alt+U"
+        text = self._notice or self.tooltip_text(self.hover)
+        if not self._notice and self.hover == "play":
+            if self.player_shortcut:
+                text += f"\nOpen player · {self.player_shortcut}"
+            if self.selection_shortcut:
+                text += f"\nRead selection · {self.selection_shortcut}"
         if self._tooltip_label.cget("text") == text:
             return
         self._tooltip_label.configure(text=text)
         t.update_idletasks()
         v, top, h, bottom = work_area(self.root)
         x0, y0 = self.root.winfo_rootx(), self.root.winfo_rooty()
-        width, height = t.winfo_width(), t.winfo_height()
+        width, height = t.winfo_reqwidth(), t.winfo_reqheight()
         round_popup(window_handle(t), width, height, round(5*self.scale))
         x = max(v, min(h - width, x0 + self.width - width))
         margin = round(5 * self.scale)
@@ -1588,6 +1604,7 @@ class Controller:
         move_window(t, x, max(top, y))
 
     def hide_tip(self):
+        self._notice = None
         if self._tooltip_timer is not None:
             self.root.after_cancel(self._tooltip_timer)
             self._tooltip_timer = None
@@ -1770,6 +1787,12 @@ class Controller:
         status, text = result
         if status == "ok":
             self.read_selection(DESKTOP_KEY, "Selection", text)
+        elif status == "protected":
+            self.show_tip(None, "Protected text")
+        elif status == "long":
+            self.show_tip(None, "Select a shorter passage")
+        else:
+            self.show_tip(None, "No readable selection\nCopy text, then Ctrl+V in the player")
 
     def receive_selection(self):
         if not WEB_QUEUE.is_dir():
@@ -1914,7 +1937,8 @@ class Controller:
                   bd=0, bg=bg, fg="white", activebackground="#333333", activeforeground="white"
                   ).grid(row=0, column=1, sticky="e")
         for i, (name, key_name) in enumerate((
-                ("Open player", "Ctrl+Alt+U"),
+                ("Open player", self.player_shortcut or "Unavailable"),
+                ("Read selection locally", self.selection_shortcut or "Unavailable"),
                 ("Read clipboard locally", "Ctrl+V"),
                 ("Play / pause", "Space"),
                 ("Skip 10 s", "←   →"),

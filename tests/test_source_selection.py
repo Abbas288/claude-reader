@@ -125,6 +125,52 @@ class PreferenceUpgrade(ControllerTest):
 
 
 class SourceSelection(ControllerTest):
+    def test_selection_notices_are_brief_and_do_not_steal_focus_or_stop_audio(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.player._state, k.player._source = "playing", self.other
+        with patch.object(k.root, "clipboard_get") as clipboard, patch.object(
+                gui["user32"], "SetForegroundWindow") as activate, patch.object(
+                tk.Misc, "focus_force") as focus:
+            for status, hint in (("protected", "Protected"), ("long", "shorter"),
+                                 ("empty", "Ctrl+V"), ("unavailable", "Ctrl+V")):
+                with patch.object(k.desktop_reader, "take", return_value=(status, "")):
+                    k.receive_desktop_selection()
+                k.root.update_idletasks()
+                self.assertIsNotNone(k.tips)
+                self.assertTrue(gui["user32"].GetWindowLongW(gui["window_handle"](k.tips), -20) & 0x08000000)
+                self.assertLessEqual(abs(k.tips.winfo_rooty() - k.root.winfo_rooty()),
+                                     max(k.height, k.tips.winfo_height()) + round(5*k.scale) + 1)
+                self.assertIn(hint, k._tooltip_label.cget("text"))
+                self.assertTrue(k._tooltip_timer)
+                self.assertIsNone(k.menu)
+                self.assertEqual(k.player.status(), ("playing", self.other))
+                k.player.start_playback.assert_not_called()
+                k.hide_tip()
+            clipboard.assert_not_called()
+            focus.assert_not_called()
+            activate.assert_not_called()
+        self.assertFalse(self.error)
+
+    def test_help_and_tooltip_show_the_actual_shortcut(self):
+        k = self.k
+        k.close_menu(k.menu)
+        for shortcut in ("Ctrl+Alt+Shift+R", None):
+            k.selection_shortcut = shortcut
+            k.show_help()
+            labels = [w.cget("text") for w in k.menu.winfo_children()[0].winfo_children() if isinstance(w, tk.Label)]
+            self.assertIn(shortcut or "Unavailable", labels)
+            k.close_menu(k.menu)
+            k.hover = "play"
+            k.show_tip("play")
+            text = k._tooltip_label.cget("text")
+            if shortcut:
+                self.assertIn(shortcut, text)
+            else:
+                self.assertNotIn("Ctrl+Alt+R", text)
+            k.hide_tip()
+        self.assertFalse(self.error)
+
     def test_global_selection_plays_once_locally_without_overwriting_clipboard_source(self):
         k = self.k
         k.close_menu(k.menu)
