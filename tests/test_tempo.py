@@ -33,8 +33,9 @@ class ClockOutput:
         self.elapsed = 0
         self.resets += 1
 
-    async def pump(self, path, start, speed):
-        self.calls.append((path, start, speed))
+    async def pump(self, blocks):
+        async with aclosing(blocks):
+            await anext(blocks, None)
         self.started = True
         await asyncio.sleep(30)
 
@@ -53,6 +54,18 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
         self.device = ClockOutput()
         self.commands = []
         self.enterContext(patch.object(gui["tempo_audio"], "WaveOutput", return_value=self.device))
+        audio = gui["tempo_audio"]
+        get_blocks = audio.Playback.blocks
+
+        def capture(session, path, start, speed):
+            self.device.calls.append((path, start, speed))
+            return get_blocks(session, path, start, speed)
+
+        async def sample(*args):
+            yield bytes(1920)
+
+        self.enterContext(patch.object(audio.Playback, "blocks", capture))
+        self.enterContext(patch.object(audio, "pcm_blocks", sample))
         self.enterContext(patch.object(gui["reader_hook"], "mci", self.mci))
         self.enterContext(patch.dict(gui, mp3_duration=lambda _: 30000))
 
@@ -68,6 +81,37 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
         ready = asyncio.get_running_loop().create_future()
         ready.set_result(self.path)
         await self.player._run_playback(0, req, ready, {}, asyncio.Event())
+
+    async def test_old_speed_keeps_playing_until_new_audio_is_ready(self):
+        p, device = self.player, self.device
+        gate = asyncio.Event()
+        warming = asyncio.Event()
+
+        async def blocks(path, start, speed):
+            if speed == 1.75:
+                warming.set()
+                await gate.wait()
+            yield bytes(1920)
+
+        with patch.object(gui["tempo_audio"], "pcm_blocks", blocks):
+            p.set_speed(1.25)
+            job = asyncio.create_task(self.run_player())
+            try:
+                await wait_for_playback(lambda: p.state == "playing")
+                device.elapsed = 1000
+                p.set_speed(1.75)
+                await wait_for_playback(lambda: warming.is_set() or device.resets)
+                self.assertFalse(device.paused)
+                self.assertEqual(device.resets, 0)
+                device.elapsed = 1200
+                await wait_for_playback(lambda: p.playback_time()[0] == 1500)
+                gate.set()
+                await wait_for_playback(lambda: len(device.calls) == 2)
+                self.assertEqual(device.calls[-1], (self.path, 1500, 1.75))
+            finally:
+                gate.set()
+                p.stop()
+                await job
 
     async def test_live_speed_change_preserves_heard_position_pause_and_seek(self):
         p, device = self.player, self.device
@@ -123,6 +167,24 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
 
 
 class TempoAudio(unittest.IsolatedAsyncioTestCase):
+    async def test_warm_decoder_skips_audio_already_heard_at_the_previous_speed(self):
+        audio = gui["tempo_audio"]
+        session = audio.Playback()
+        path = Path("sample.mp3")
+        raw = bytes(range(250)) * 30
+
+        async def blocks(*args):
+            for n in range(0, len(raw), 1920):
+                yield raw[n:n+1920]
+
+        with patch.object(audio, "WaveOutput"), patch.object(audio, "pcm_blocks", blocks):
+            try:
+                await session.prime(path, 3000, 1.5)
+                data = b"".join([b async for b in session.blocks(path, 3100, 1.5)])
+                self.assertEqual(data, raw[3200:])  # 100 ms / 1.5 at 24 kHz, 16-bit mono.
+            finally:
+                await session.close()
+
     async def test_output_limits_pending_audio_and_releases_it_on_stop(self):
         audio = gui["tempo_audio"]
         winmm = Mock()
@@ -140,7 +202,7 @@ class TempoAudio(unittest.IsolatedAsyncioTestCase):
         winmm.waveOutGetPosition.side_effect = position
         with patch.object(audio, "_winmm", winmm), patch.object(audio, "pcm_blocks", blocks):
             with audio.WaveOutput() as output:
-                task = asyncio.create_task(output.pump(Path("sample"), 0, 1.5))
+                task = asyncio.create_task(output.pump(blocks()))
                 try:
                     await asyncio.sleep(.05)
                     self.assertEqual(winmm.waveOutWrite.call_count, 6)

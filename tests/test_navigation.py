@@ -143,7 +143,10 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         sp.toggle_pause()
         sp.jump_by(10)
         sp.set_speed(1.5)
-        with patch.object(gui["reader_hook"], "mci") as mci, patch.dict(
+        async def sample(*args):
+            yield bytes(1920)
+
+        with patch.object(gui["tempo_audio"], "pcm_blocks", sample), patch.object(gui["reader_hook"], "mci") as mci, patch.dict(
                 gui, mp3_duration=lambda _: 20000), patch.object(gui["tempo_audio"], "WaveOutput") as output:
             path = Path("1.mp3")
             device = output.return_value.__enter__.return_value
@@ -156,7 +159,9 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
                 output.assert_not_called()
                 sp.toggle_pause()
                 self.assertTrue(await asyncio.wait_for(job, 2))
-                device.pump.assert_awaited_once_with(path, 10000, 1.5)
+                device.pump.assert_awaited_once()
+                self.assertEqual(sp.playback_time()[0], 10000)
+                self.assertEqual(sp.speed, 1.5)
                 mci.assert_not_called()
             finally:
                 sp.stop()

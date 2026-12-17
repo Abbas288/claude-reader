@@ -848,16 +848,24 @@ class Player:
                 await asyncio.sleep(.025)
 
             origin = position
+            await stream.prime(mp3, origin, speed)
             async with stream.output() as output:
-                pump = asyncio.create_task(output.pump(mp3, origin, speed))
+                pump = asyncio.create_task(output.pump(stream.blocks(mp3, origin, speed)))
                 paused = heard = False
                 try:
                     while True:
                         with self._lock:
                             if self._gen != gen:
                                 return False
-                            restart = self.speed != speed or self._target_ms is not None or self._jump_ms
-                            freeze = self._paused or bool(restart)
+                            target_speed = self.speed
+                            seeking = self._target_ms is not None or bool(self._jump_ms)
+                            freeze = self._paused
+                        restart = seeking or target_speed != speed
+                        if restart and heard and not freeze and not seeking and target_speed != 1:
+                            restart = await stream.prime(mp3, position, target_speed)
+                        elif heard and stream.staged and (seeking or target_speed == speed):
+                            await stream.discard()
+                        freeze = freeze or restart
                         if freeze != paused:
                             output.pause(freeze)
                             paused = freeze
@@ -939,6 +947,12 @@ class Player:
                     started = False
                     near_end = False
                     next_sample = 0
+                if speed != 1 and started and not paused and stream is not None:
+                    current = int(reader_hook.mci(f"status {alias} position"))
+                    if not await stream.prime(mp3, current, speed):
+                        speed = 1
+                elif speed == 1 and stream is not None and stream.staged:
+                    await stream.discard()
                 if speed != 1:
                     if started and reader_hook.mci(f"status {alias} mode") == "playing":
                         reader_hook.mci(f"pause {alias}")

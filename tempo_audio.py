@@ -131,8 +131,8 @@ class WaveOutput:
             self.pending.popleft()
         return len(self.pending)
 
-    async def pump(self, path, start_ms, speed):
-        async with aclosing(pcm_blocks(path, start_ms, speed)) as blocks:
+    async def pump(self, blocks):
+        async with aclosing(blocks):
             async for block in blocks:
                 while self._drain() >= 6:
                     await asyncio.sleep(.01)
@@ -159,10 +159,50 @@ class Playback:
     def __init__(self):
         self.stack = ExitStack()
         self.opening = None
+        self.staged = None
 
     def start_opening(self):
         if self.opening is None:
             self.opening = asyncio.create_task(asyncio.to_thread(self.stack.enter_context, WaveOutput()))
+
+    async def discard(self):
+        if self.staged is not None:
+            _, _, blocks, first = self.staged
+            self.staged = None
+            first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+            await blocks.aclose()
+
+    async def prime(self, path, position, speed):
+        """Start the incoming decoder while the previous speed is still playing."""
+        self.start_opening()
+        if self.staged and self.staged[0] != (path, speed):
+            await self.discard()
+        if self.staged is None:
+            blocks = pcm_blocks(path, position, speed)
+            first = asyncio.create_task(anext(blocks, b""))
+            self.staged = (path, speed), position, blocks, first
+        return self.opening.done() and self.staged[3].done()
+
+    async def blocks(self, path, position, speed):
+        if self.staged and (self.staged[0] != (path, speed) or position < self.staged[1]):
+            await self.discard()
+        if not self.staged:
+            async with aclosing(pcm_blocks(path, position, speed)) as rest:
+                async for block in rest:
+                    yield block
+            return
+        _, origin, rest, first = self.staged
+        self.staged = None
+        # Convert only the overlap into output samples, leaving navigation in source time.
+        skip = 2 * round((position - origin) * RATE / (1000 * speed))
+        async with aclosing(rest):
+            block = await first
+            while block:
+                if skip < len(block):
+                    yield block[skip:]
+                skip = max(0, skip - len(block))
+                block = await anext(rest, b"")
 
     @asynccontextmanager
     async def output(self):
@@ -174,6 +214,7 @@ class Playback:
             device.reset()
 
     async def close(self):
+        await self.discard()
         if self.opening is not None:
             # Opening can finish after the user has already switched sources.
             await asyncio.gather(self.opening, return_exceptions=True)
