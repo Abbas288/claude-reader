@@ -160,15 +160,51 @@ class SourceSelection(ControllerTest):
             k.show_help()
             labels = [w.cget("text") for w in k.menu.winfo_children()[0].winfo_children() if isinstance(w, tk.Label)]
             self.assertIn(shortcut or "Unavailable", labels)
+            self.assertIn(k.player_shortcut, labels)
+            self.assertIn("Global", labels)
+            self.assertIn("Player", labels)
+            self.assertIn("Sources", labels)
+            self.assertLess(k.menu.winfo_reqheight(), 400*k.scale)
             k.close_menu(k.menu)
             k.hover = "play"
-            k.show_tip("play")
+            with patch.object(k, "has_response", return_value=False):
+                k.show_tip("play")
             text = k._tooltip_label.cget("text")
             if shortcut:
                 self.assertIn(shortcut, text)
             else:
                 self.assertNotIn("Ctrl+Alt+R", text)
             k.hide_tip()
+        self.assertFalse(self.error)
+
+    def test_tooltips_follow_playback_without_repeating_the_shortcut_list(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.hover = "stop"
+        k.show_tip("stop")
+        self.assertIsNone(k.tips)
+        k.hover = "play"
+        k.show_tip("play")
+        self.assertIn("Other", k._tooltip_label.cget("text"))
+        self.assertIn("Right-click", k._tooltip_label.cget("text"))
+        k.player._source = self.other
+        for state, hint in (("loading", "Preparing"), ("playing", "Pause"),
+                            ("paused", "Resume"), ("error", "retry")):
+            k.player._state = state
+            k.update_tip()
+            label = k._tooltip_label.cget("text")
+            self.assertIn(hint, label)
+            self.assertNotIn("Ctrl+", label)
+            self.assertNotIn("\n", label)
+            self.assertLess(k.tips.winfo_reqwidth(), 210*k.scale)
+        k.hide_tip()
+        k.player._state = "playing"
+        k.hover = "stop"
+        k.show_tip("stop")
+        self.assertIn("Stop", k._tooltip_label.cget("text"))
+        k.player.stop()
+        k.update_tip()
+        self.assertIsNone(k.tips)
         self.assertFalse(self.error)
 
     def test_global_selection_plays_once_locally_without_overwriting_clipboard_source(self):

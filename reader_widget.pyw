@@ -1531,27 +1531,33 @@ class Controller:
     def tooltip_text(self, name):
         selected = self.names.get(self.selected)
         state, source = self.player.status()
-        prepared = self.player.prefetch_state(self._audio_requests.get(self.selected))
         if name == "stop":
-            return "Stop playback · End in player"
+            if not self.playback_actions(state, source)["stop"]:
+                return ""
+            return "Stop · End" if state in ("playing", "paused", "loading") else "Cancel · End"
+        if source == self.selected and source is not None:
+            if state == "playing":
+                return "Pause · Scroll ±10 s"
+            if state == "paused":
+                return f"Resume · {format_time(self.player.playback_time()[0])}"
+            if state == "loading":
+                return "Preparing · Click to pause"
+            if state == "error":
+                return "Playback failed · Click to retry"
         if self._read_error == self.selected and self.selected:
-            return "Could not read the response. Click to retry."
-        if self.has_response():
-            timestamp = self.player.saved_position(self.selected, self.sources[self.selected].modified_at)
-            if timestamp:
-                return f"Resume at {format_time(timestamp)} · {selected}"
-        if source == self.selected:
-            messages = {"playing": "Pause · Scroll ±10 s · Right-click for time and speed", "paused": "Resume · Scroll ±10 s · Right-click for time and speed", "loading": "Preparing audio. Click to pause.",
-                      "error": "Playback stopped. Click to retry."}
-            if state == "loading" and prepared is None and self.selected not in self.prefetch_sources:
-                return "Preparing audio on demand. Prefetch is off."
-            if state in messages:
-                return messages[state]
+            return "Read failed · Click to retry"
+        if not self.has_response():
+            return f"Read selection · {self.selection_shortcut}" if self.selection_shortcut else "No text yet"
+        timestamp = self.player.saved_position(self.selected, self.sources[self.selected].modified_at)
+        if timestamp:
+            return f"Resume at {format_time(timestamp)} · {selected}"
+        prepared = self.player.prefetch_state(self._audio_requests.get(self.selected))
         if prepared == "loading":
-            return "Preparing audio in the background"
+            return "Preparing audio"
         if prepared == "error":
-            return "Could not prepare audio. Click to retry."
-        return f"Read the latest response from {selected}" if self.has_response() else "No responses to read yet"
+            return "Audio failed · Click to retry"
+        action = f"Play · {selected}" if self.compact else "Play"
+        return f"{action}\nRight-click for controls"
 
     def prefetch_status(self, key):
         if key not in self.prefetch_sources:
@@ -1589,6 +1595,8 @@ class Controller:
         hwnd = window_handle(t)
         user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x08000000)  # WS_EX_NOACTIVATE
         self.update_tip()
+        if self.tips is None:
+            return
         t.deiconify()
         if notice:
             self._tooltip_timer = self.root.after(2800, self.hide_tip)
@@ -1598,11 +1606,9 @@ class Controller:
         if t is None or (self.hover is None and not self._notice):
             return
         text = self._notice or self.tooltip_text(self.hover)
-        if not self._notice and self.hover == "play":
-            if self.player_shortcut:
-                text += f"\nOpen player · {self.player_shortcut}"
-            if self.selection_shortcut:
-                text += f"\nRead selection · {self.selection_shortcut}"
+        if not text:
+            self.hide_tip()
+            return
         if self._tooltip_label.cget("text") == text:
             return
         self._tooltip_label.configure(text=text)
@@ -1945,33 +1951,37 @@ class Controller:
         pad = round(8 * self.scale)
         frame = tk.Frame(menu, bg=bg, padx=pad, pady=pad)
         frame.pack(padx=1, pady=1)
-        tk.Label(frame, text="Keyboard shortcuts", font=self.text_font, bg=bg, fg="white").grid(
-            row=0, column=0, sticky="w")
         close = lambda: self.close_menu(menu)
         tk.Button(frame, text="×", command=close, cursor="hand2", font=self.text_font,
-                  bd=0, bg=bg, fg="white", activebackground="#333333", activeforeground="white"
+                  bd=0, pady=0, bg=bg, fg="white", activebackground="#333333", activeforeground="white"
                   ).grid(row=0, column=1, sticky="e")
         for i, (name, key_name) in enumerate((
+                ("Global", None),
                 ("Open player", self.player_shortcut or "Unavailable"),
-                ("Read selection locally", self.selection_shortcut or "Unavailable"),
-                ("Read clipboard locally", "Ctrl+V"),
+                ("Read selection", self.selection_shortcut or "Unavailable"),
+                ("Player", None),
+                ("Read clipboard", "Ctrl+V"),
                 ("Play / pause", "Space"),
+                ("Stop", "End"),
                 ("Skip 10 s", "←   →"),
                 ("Go to start", "Home"),
-                ("Speed", "−   +"),
-                ("Reset to 1×", "0"),
-                ("Time left / duration", "R"),
-                ("Auto / Swedish / English", "A   S   E"),
+                ("Slower / faster / 1×", "−   +   0"),
+                ("Time left / total", "R"),
+                ("Auto / SV / EN", "A   S   E"),
+                ("Close menu", "Esc"),
+                ("Sources", None),
                 ("Select source", "↓   ↑   Enter"),
-                ("Find source", "Type in list"),
-                ("Prefetch column", "→ in list"),
-                ("Remove selection", "Del in list"),
-                ("Sources and tools", "Shift+F10"),
-                ("Stop", "End"),
-                ("Close menu", "Esc")), 1):
-            tk.Label(frame, text=name, bg=bg, fg="#c8c8c8", font=self.text_font).grid(
-                row=i, column=0, sticky="w", padx=(0, pad*2), pady=1)
-            tk.Label(frame, text=key_name, bg=bg, fg="white", font=self.text_font).grid(
+                ("Find source", "Type a name"),
+                ("Prefetch column", "→"),
+                ("Remove selection", "Del"),
+                ("Sources and tools", "Shift+F10"))):
+            if key_name is None:
+                tk.Label(frame, text=name, bg=bg, fg="#aaaaaa", font=self.text_font, bd=0, pady=0).grid(
+                    row=i, column=0, sticky="w", pady=(pad if i else 0, 0))
+                continue
+            tk.Label(frame, text=name, bg=bg, fg="#eeeeee", font=self.text_font, bd=0, pady=0).grid(
+                row=i, column=0, sticky="w", padx=(0, pad*2))
+            tk.Label(frame, text=key_name, bg=bg, fg="white", font=self.text_font, bd=0, pady=0).grid(
                 row=i, column=1, sticky="e")
         menu.bind("<Escape>", lambda e: close())
         def leave():
