@@ -431,6 +431,36 @@ class SourceSelection(ControllerTest):
             play.assert_called_once_with(from_start=True)
         self.assertIsNone(k.menu)
 
+    def test_tool_hints_are_positioned_before_showing_without_taking_focus(self):
+        k = self.k
+        menu = k.menu
+        more = menu.winfo_children()[0].winfo_children()[0].grid_slaves(row=0, column=0)[0]
+        pending = []
+        def capture(ms, callback):
+            if ms == 450:
+                pending.append(callback)
+        with patch.object(menu, "after", side_effect=capture):
+            more.event_generate("<Enter>")
+        self.assertTrue(pending)
+        moves = []
+        move = gui["move_window"]
+        def trace(tip, x, y):
+            moves.append((tip, bool(tip.winfo_ismapped()), x, y))
+            move(tip, x, y)
+        with patch.dict(gui, move_window=trace), patch.object(tk.Misc, "focus_force") as focus:
+            pending[-1]()
+            k.root.update_idletasks()
+        tip, visible, x, y = moves[-1]
+        self.assertFalse(visible)
+        self.assertTrue(tip.winfo_ismapped())
+        self.assertEqual((tip.winfo_rootx(), tip.winfo_rooty()), (x, y))
+        self.assertTrue(gui["user32"].GetWindowLongW(gui["window_handle"](tip), -20) & 0x08000000)
+        self.assertIn("Shift+F10", tip.winfo_children()[0].cget("text"))
+        focus.assert_not_called()
+        more.event_generate("<Leave>")
+        self.assertFalse(tip.winfo_exists())
+        self.assertFalse(self.error)
+
     def test_tools_toggle_in_place_without_losing_source_or_keyboard_focus(self):
         k = self.k
         k.close_menu(k.menu)

@@ -1154,6 +1154,17 @@ def move_window(window, x, y):
     user32.SetWindowPos(window_handle(window), None, x, y, 0, 0, 0x0015)
 
 
+def tooltip_window(parent):
+    tip = tk.Toplevel(parent)
+    tip.withdraw()
+    tip.overrideredirect(True)
+    tip.attributes("-topmost", True)
+    tip.update_idletasks()
+    hwnd = window_handle(tip)
+    user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x08000000)  # WS_EX_NOACTIVATE
+    return tip
+
+
 class Controller:
     def __init__(self, terminal_watcher=None):
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -1582,18 +1593,12 @@ class Controller:
         self._tooltip_timer = None
         if (not notice and self.hover != name) or self.tips or self.press or self.menu:
             return
-        t = tk.Toplevel(self.root)
-        t.withdraw()
-        t.overrideredirect(True)
-        t.attributes("-topmost", True)
+        t = tooltip_window(self.root)
         self.tips = t
         self._notice = notice
         self._tooltip_label = tk.Label(t, bg="#242424", fg="white", padx=round(8*self.scale), pady=round(4*self.scale), justify="left",
                                   wraplength=round(280 * self.scale), font=self.text_font)
         self._tooltip_label.pack()
-        t.update_idletasks()
-        hwnd = window_handle(t)
-        user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x08000000)  # WS_EX_NOACTIVATE
         self.update_tip()
         if self.tips is None:
             return
@@ -2259,11 +2264,9 @@ class Controller:
             tip_timer = None
             if self.menu != menu or not widget.winfo_exists():
                 return
-            menu_tip = tk.Toplevel(menu)
-            menu_tip.overrideredirect(True)
-            menu_tip.attributes("-topmost", True)
+            menu_tip = tooltip_window(menu)
             tk.Label(menu_tip, text=text(), bg="#242424", fg=fg, font=self.text_font,
-                     padx=spaces, pady=icon_margin).pack()
+                     wraplength=round(240*self.scale), padx=spaces, pady=icon_margin).pack()
             menu_tip.update_idletasks()
             v, top, h, bottom = work_area(menu)
             width, height = menu_tip.winfo_reqwidth(), menu_tip.winfo_reqheight()
@@ -2273,6 +2276,7 @@ class Controller:
                 xx = menu.winfo_rootx()-width-icon_margin
             yy = widget.winfo_rooty() + (widget.winfo_height()-height)//2
             move_window(menu_tip, max(v, min(h-width, xx)), max(top, min(bottom-height, yy)))
+            menu_tip.deiconify()
 
         def attach_menu_tip(widget, text, focus_tip=False):
             def schedule(e):
