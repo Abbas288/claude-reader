@@ -431,6 +431,41 @@ class SourceSelection(ControllerTest):
             play.assert_called_once_with(from_start=True)
         self.assertIsNone(k.menu)
 
+    def test_hover_menu_closes_after_prefetch_dialog_without_taking_focus(self):
+        k = self.k
+        k.close_menu(k.menu)
+        ticks = []
+        after = tk.Toplevel.after
+        def capture(menu, ms, callback, *args):
+            if ms == 50:
+                ticks.append(callback)
+                return None
+            return after(menu, ms, callback, *args)
+        clock = Mock()
+        clock.monotonic.return_value = 10
+        with patch.object(tk.Toplevel, "after", capture), patch.dict(gui, time=clock), patch.object(
+                k.root, "winfo_pointerxy", return_value=(-5000, -5000)), patch.object(
+                tk.Misc, "focus_force") as focus:
+            k.open_menu(170, 170, via_hover=True)
+            menu = k.menu
+            def decline(*args, **kwargs):
+                clock.monotonic.return_value = 13
+                ticks.pop(0)()
+                self.assertIs(k.menu, menu)
+                return False
+            with patch.object(gui["messagebox"], "askyesno", side_effect=decline) as ask:
+                self.button("Off").invoke()
+                ask.assert_called_once()
+            focus.assert_not_called()
+            self.assertTrue(ticks)
+            clock.monotonic.return_value = 13.1
+            ticks.pop(0)()
+            self.assertIs(k.menu, menu)
+            clock.monotonic.return_value = 13.5
+            ticks.pop(0)()
+            self.assertIsNone(k.menu)
+        self.assertFalse(self.error)
+
     def test_prefetch_status_changes_without_rebuilding_the_list(self):
         k = self.k
         k.prefetch_sources.add(self.demo)

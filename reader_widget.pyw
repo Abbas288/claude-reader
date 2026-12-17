@@ -2308,7 +2308,8 @@ class Controller:
         listed = ()
         displayed_selection = None
         hovered_row = None
-        adjusted = in_dialog = False
+        in_dialog = False
+        latest = time.monotonic()
         row_click = False
         pending_update = None
         release_time = focus_timer = pointer_timer = None
@@ -2356,19 +2357,19 @@ class Controller:
             return "break"
 
         def toggle_prefetch(key):
-            nonlocal adjusted, in_dialog
+            nonlocal latest, in_dialog
             hide_menu_tip()
             if key not in self.sources:
                 refresh_list(True)
                 return
-            adjusted = in_dialog = True
-            controls[key].focus_force()
+            in_dialog = True
             try:
                 self.toggle_source_prefetch(key)
             finally:
-                if self.menu == menu and key in controls:
-                    controls[key].focus_force()
                 in_dialog = False
+                latest = time.monotonic()
+                if not via_hover and self.menu == menu and key in controls:
+                    controls[key].focus_set()
 
         def press_row(e):
             nonlocal row_click, release_time
@@ -2616,7 +2617,7 @@ class Controller:
         def close_on_blur():
             nonlocal focus_timer
             focus_timer = None
-            if not (in_dialog or row_click) and (not via_hover or adjusted):
+            if not (in_dialog or row_click or via_hover):
                 focus = menu.focus_displayof()
                 if focus is None or focus.winfo_toplevel() != menu:
                     self.close_menu(menu)
@@ -2633,20 +2634,16 @@ class Controller:
         menu.deiconify()
         menu.lift()
         if via_hover:
-            latest = time.monotonic()
-
             def follow_pointer():
                 nonlocal latest, pointer_timer
                 pointer_timer = None
-                if adjusted:
-                    return
                 px, py = self.root.winfo_pointerxy()
                 rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
                 mx, my = menu.winfo_rootx(), menu.winfo_rooty()
                 over_widget = self.button_at(px-rx, py-ry) == "source"
                 over_menu = mx <= px < mx+menu.winfo_width() and my <= py < my+menu.winfo_height()
                 current = time.monotonic()
-                if row_click or over_widget or over_menu:
+                if in_dialog or row_click or over_widget or over_menu:
                     latest = current
                 elif current-latest >= .28:
                     self.close_menu(menu)
