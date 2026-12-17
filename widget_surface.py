@@ -162,6 +162,10 @@ def _menu_shape(shape, x, y):
     if shape == "Restart":
         arc = max(abs(math.hypot(x,y)-4.55)-.6, min(-x, -y))
         return min(arc, _stroke(x,y,(1.55,-6.2),(-.45,-4.5),(1.55,-2.7)))
+    if shape == "Remove selection":
+        return min(_line(x,y,-5,-3.3,5,-3.3)-.6, _line(x,y,-1.7,-5.3,1.7,-5.3)-.65,
+                   _stroke(x,y,(-3.7,-3.1),(-3.1,5),(3.1,5),(3.7,-3.1)),
+                   _line(abs(x),y,1.1,-.9,1,2.7)-.52)
     if shape == "pill":
         return _rounded_rect(x, y, 22, 10, 10)
     if shape in ("play", "pause"):

@@ -366,13 +366,30 @@ class SourceSelection(ControllerTest):
                     and w.cget("text") == "Remove selection" and w.winfo_manager()]
 
         self.assertFalse(removal())
+        k.root.update_idletasks()
+        def action_height():
+            frame = k.menu.winfo_children()[0]
+            return frame.winfo_reqheight() - frame.winfo_children()[0].winfo_reqheight()
+        height = action_height()
         with patch.dict(gui, WEB_QUEUE=self.folder/"inbox"):
             gui["WEB_QUEUE"].mkdir()
             for name in ("first", "second"):
                 (gui["WEB_QUEUE"]/f"{name}.json").write_text(json.dumps({"title": name, "text": name}))
                 k.receive_selection()
                 k._refresh_menu(False)
+                k.root.update_idletasks()
                 self.assertEqual(len(removal()), 1)
+                self.assertEqual(action_height(), height)
+                trash = removal()[0]
+                self.assertTrue(trash.cget("image"))
+                for event in ("<Enter>", "<FocusIn>", "<Return>"):
+                    self.assertTrue(trash.bind(event))
+                self.assertGreaterEqual(trash.winfo_width(), trash.winfo_reqwidth())
+        k.switch_source(self.demo)
+        k._refresh_menu(False)
+        self.assertFalse(removal())
+        k.switch_source("web-local:second")
+        k._refresh_menu(False)
         removal()[0].invoke()
         self.assertEqual(list(k._web_sources), ["web-local:first"])
         self.assertIsNone(k.menu)

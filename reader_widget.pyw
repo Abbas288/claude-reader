@@ -2466,7 +2466,7 @@ class Controller:
 
         menu.bind("<MouseWheel>", scroll)
 
-        def menu_button(row, label, command, tips, column, row_index=0):
+        def menu_button(row, label, command, tips, column):
             def activate():
                 self.close_menu(menu)
                 command()
@@ -2476,7 +2476,7 @@ class Controller:
                               highlightcolor="#8c8c8c", font=self.text_font, cursor="hand2")
             if label in icons:
                 button.configure(image=icons[label], compound="none")
-            button.grid(row=row_index, column=column, sticky="nsew")
+            button.grid(row=0, column=column, sticky="nsew")
             row.columnconfigure(column, weight=1)
             def enter(e):
                 button.invoke()
@@ -2486,7 +2486,7 @@ class Controller:
             return button
 
         if actions:
-            for name in ("Name", "Paste", "Folder", "Corner", "Help", "Quit", "Restart"):
+            for name in ("Name", "Paste", "Folder", "Corner", "Help", "Quit", "Restart", "Remove selection"):
                 icons[name] = tk.PhotoImage(master=menu, data=menu_icon_data(name, self.scale*1.14, fg),
                                             format="png")
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=2)
@@ -2495,7 +2495,7 @@ class Controller:
             restart = menu_button(source_actions, "Restart", lambda: self.play_pause(from_start=True),
                                   "Restart latest response", 0)
             autoplay = menu_button(source_actions, "Autoplay", self.toggle_autoplay,
-                                   "Disable autoplay" if self.autoplay else "Enable autoplay", 1)
+                                   "Disable autoplay" if self.autoplay else "Enable autoplay", 2)
             autoplay.configure(image=icons["on" if self.autoplay else "off"], compound="right", padx=icon_margin)
             tk.Frame(frame, bg=edge, height=1).pack(fill="x", pady=icon_margin)
             tools = tk.Frame(frame, bg=bg)
@@ -2599,10 +2599,9 @@ class Controller:
                         remove.destroy()
                         remove = None
                     if remove is None and self.selected in self._web_sources:
-                        remove = menu_button(tools, "Remove selection",
+                        remove = menu_button(source_actions, "Remove selection",
                                              lambda key=self.selected: self.remove_web_source(key),
-                                             "Remove this selection and its audio", 0, 1)
-                        remove.grid_configure(columnspan=6)
+                                             "Remove selection and audio · Del", 1)
                 enabled = self.has_response()
                 state = "normal" if enabled else "disabled"
                 if str(restart.cget("state")) != state:
