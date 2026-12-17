@@ -431,6 +431,23 @@ class SourceSelection(ControllerTest):
             play.assert_called_once_with(from_start=True)
         self.assertIsNone(k.menu)
 
+    def test_compact_list_fits_source_buttons_at_different_scales(self):
+        k = self.k
+        k.close_menu(k.menu)
+        k.read_selection(gui["CLIPBOARD_KEY"], "Clipboard", "Sample")
+        for dpi in (96, 120, 144, 168, 192):
+            with self.subTest(dpi=dpi), patch.object(gui["user32"], "GetDpiForWindow", return_value=dpi):
+                k.rescale()
+                k.open_menu(170, 170)
+                k.root.update()
+                button = self.button("Clipboard")
+                width, requested = button.winfo_width(), button.winfo_reqwidth()
+                menu_width = k.menu.winfo_width()
+                k.close_menu(k.menu)
+                self.assertGreaterEqual(width, requested)
+                self.assertLess(menu_width, 130*k.scale)
+        self.assertFalse(self.error)
+
     def test_tool_hints_are_positioned_before_showing_without_taking_focus(self):
         k = self.k
         menu = k.menu

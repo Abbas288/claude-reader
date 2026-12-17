@@ -2239,7 +2239,7 @@ class Controller:
         frame.pack(fill="both", expand=True, padx=1, pady=1)
         table = tk.Frame(frame, bg=bg)
         table.pack(fill="x")
-        spaces = round(6*self.scale)
+        spaces = round(5*self.scale)
         icon_margin = round(2*self.scale)
         status_labels = {"off": "Off", "on": "Waiting for text", "loading": "Preparing",
                          "playable": "Playable", "ready": "Ready", "error": "Failed"}
@@ -2573,7 +2573,7 @@ class Controller:
                     children.destroy()
                 source_buttons.clear()
                 controls.clear()
-                left = more.winfo_reqwidth() if listed else self.text_font.measure("No responses yet")
+                left = more.winfo_reqwidth()
                 symbol = max(1, self.text_font.measure("0"))
                 for i, (key, name) in enumerate(listed):
                     if self.text_font.measure(name) > 24*symbol:
@@ -2584,9 +2584,9 @@ class Controller:
                         while name and self.text_font.measure(name + end) > 24*symbol:
                             name = name[:-1]
                         name += end
-                    left = max(left, self.text_font.measure(name))
                     source_buttons[key] = row_button(name, lambda n=key: choose(n), "w",
                                                      lambda n=key: choose(n, return_to_player=True))
+                    left = max(left, source_buttons[key].winfo_reqwidth())
                     if key in self._web_sources:
                         source_buttons[key].bind("<Delete>", lambda e, n=key: close_web(n))
                         attach_menu_tip(source_buttons[key], lambda n=key: f"{self.names[n]} · Del removes the selection")
@@ -2601,10 +2601,12 @@ class Controller:
                         button.bind("<Enter>", lambda e, n=key: row_hover(n), add="+")
                         button.bind("<Leave>", lambda e: row_hover(None), add="+")
                 if not listed:
-                    tk.Label(rows, text="No responses yet", bg=bg, fg=fg, anchor="w", font=self.text_font,
-                             padx=spaces).grid(row=0, column=0, columnspan=2, sticky="ew")
+                    empty = tk.Label(rows, text="No responses yet", bg=bg, fg=fg, anchor="w",
+                                     font=self.text_font, padx=spaces)
+                    empty.grid(row=0, column=0, columnspan=2, sticky="ew")
+                    left = empty.winfo_reqwidth()
                 right = icons["download"].width() + 4*icon_margin+4
-                widths = (left+2*spaces+4, right)
+                widths = (left, right)
                 for column, width in enumerate(widths):
                     table.columnconfigure(column, minsize=width)
                     rows.columnconfigure(column, minsize=width)
