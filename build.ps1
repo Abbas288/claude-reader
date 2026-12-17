@@ -9,10 +9,12 @@ try {
     $common = @('/nologo', '/target:exe', '/optimize+', '/codepage:65001', '/reference:System.Web.Extensions.dll')
     & $compiler @common /reference:System.Management.dll "/reference:$wpf/UIAutomationClient.dll" "/reference:$wpf/UIAutomationTypes.dll" "/reference:$wpf/WindowsBase.dll" /out:TerminalBridge.exe TerminalBridge.cs
     if ($LASTEXITCODE) { throw 'Terminal bridge build failed.' }
+    & $compiler @common "/reference:$wpf/UIAutomationClient.dll" "/reference:$wpf/UIAutomationTypes.dll" "/reference:$wpf/WindowsBase.dll" /out:SelectionBridge.exe SelectionBridge.cs
+    if ($LASTEXITCODE) { throw 'Selection bridge build failed.' }
     & $compiler @common '/out:browser\ReadSelection.exe' 'browser\ReadSelection.cs'
     if ($LASTEXITCODE) { throw 'Browser host build failed.' }
     if ($TestsOnly) { return }
-    python -m PyInstaller --noconfirm --onefile --windowed --name Claude-reader --icon Claude-reader.ico --add-data "Claude-reader.ico:." --add-data "speech_sv.json:." --add-data "speech_en.json:." --collect-data edge_tts --version-file version.txt reader_widget.pyw
+    python -m PyInstaller --noconfirm --onefile --windowed --name Claude-reader --icon Claude-reader.ico --add-binary "SelectionBridge.exe:." --add-data "Claude-reader.ico:." --add-data "speech_sv.json:." --add-data "speech_en.json:." --collect-data edge_tts --version-file version.txt reader_widget.pyw
     if ($LASTEXITCODE) { throw 'Application build failed.' }
     Get-Item dist/Claude-reader.exe
 } finally {
