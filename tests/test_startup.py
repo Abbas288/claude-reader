@@ -1,5 +1,39 @@
+import tempfile
 import unittest
+from pathlib import Path
+
 import reader_hook as hook
+import reader_paths
+
+
+class InstalledPaths(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.data = self.home / "Local" / "Claude Reader"
+        self.hooks = self.home / ".claude" / "hooks"
+
+    def test_first_run_does_not_require_claude_or_write_to_a_bundle(self):
+        state, bridge = reader_paths.installed_paths(self.home, self.data)
+        self.assertEqual(state, self.data / "state")
+        self.assertTrue(state.is_dir())
+        self.assertEqual(bridge, self.data / "app" / "TerminalBridge.exe")
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_upgrade_preserves_preferences_and_uses_the_installed_bridge(self):
+        self.hooks.mkdir(parents=True)
+        (self.hooks / "reader_preferences.json").write_text("{}")
+        old = self.hooks / "TerminalBridge.exe"
+        old.touch()
+        self.assertEqual(reader_paths.installed_paths(self.home, self.data), (self.hooks, old))
+        new = self.data / "app" / old.name
+        new.parent.mkdir(parents=True)
+        new.touch()
+        self.assertEqual(reader_paths.installed_paths(self.home, self.data), (self.hooks, new))
+
+    def test_an_unrelated_hooks_directory_does_not_capture_player_settings(self):
+        self.hooks.mkdir(parents=True)
+        state, _ = reader_paths.installed_paths(self.home, self.data)
+        self.assertEqual(state, self.data / "state")
 
 
 class InitialClip(unittest.TestCase):

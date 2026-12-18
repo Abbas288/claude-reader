@@ -35,16 +35,7 @@ import tempo_audio
 from widget_surface import MINI, NORMAL, WidgetSurface, ViewState, menu_icon_data, round_popup
 from speed_wheel import SPEEDS, SpeedWheel
 
-if getattr(sys, "frozen", False):
-    # Use the same data directory as the standalone hook after packaging.
-    APP_DIR = Path.home() / ".claude" / "hooks"
-    reader_hook.LOG_FILE = APP_DIR / "reader.log"
-    reader_hook.COMMAND_FILE = APP_DIR / "reader.command"
-    terminal.BRIDGE = APP_DIR / "TerminalBridge.exe"
-    terminal.TAB_BINDINGS = APP_DIR / "tab_bindings.json"
-    terminal.SESSIONS = reader_paths.session_dir(APP_DIR)
-
-PREFERENCES = APP_DIR / "reader_preferences.json"
+PREFERENCES = reader_paths.STATE_DIR / "reader_preferences.json"
 SELECTION_LIMIT = desktop_selection.LIMIT
 CLIPBOARD_KEY = "web-local:clipboard"
 DESKTOP_KEY = "web-local:selection"
@@ -2898,7 +2889,7 @@ if __name__ == "__main__":
         except Exception as error:
             reader_hook.log(f"Could not start widget: {error!r}")
             if not {"--background", "--bakgrund"}.intersection(sys.argv):
-                user32.MessageBoxW(None, "Could not start playback. See reader.log in the hooks folder.",
+                user32.MessageBoxW(None, f"Could not start playback. See {reader_hook.LOG_FILE}",
                                    "Claude Reader", 0x10)
             sys.exit(1)
     elif ACTIVATE and not {"--background", "--bakgrund"}.intersection(sys.argv):

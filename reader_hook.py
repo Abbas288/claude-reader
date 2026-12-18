@@ -13,15 +13,15 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 import terminal_tabs as terminal
-from reader_paths import DATA_DIR, TEXT_DIR, ffmpeg_executable
+from reader_paths import DATA_DIR, STATE_DIR, TEXT_DIR, ffmpeg_executable
 
 MODELS = {"sv": "sv_SE-nst-medium.onnx", "en": "en_US-lessac-medium.onnx"}
 EDGE_VOICES = {"sv": "sv-SE-SofieNeural", "en": "en-US-JennyNeural"}
 # The models already produce their own pauses. Piper adds this much extra silence.
 SENTENCE_SILENCE = {"sv": 0.08, "en": 0.05}
 APP_DIR = Path(__file__).resolve().parent
-COMMAND_FILE = APP_DIR / "reader.command"
-LOG_FILE = APP_DIR / "reader.log"
+COMMAND_FILE = STATE_DIR / "reader.command"
+LOG_FILE = STATE_DIR / "reader.log"
 TMP = Path(tempfile.gettempdir()) / "claude_reader"
 MAX_CHUNK_LENGTH = 850
 _voice_session = ContextVar("voice_session", default=None)

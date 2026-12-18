@@ -7,13 +7,12 @@ import os
 import re
 import subprocess
 import threading
-from pathlib import Path
 from ctypes import wintypes as w
-from reader_paths import session_dir
+from reader_paths import STATE_DIR, TERMINAL_BRIDGE, session_dir
 
-BRIDGE = Path(__file__).with_name("TerminalBridge.exe")
-TAB_BINDINGS = Path(__file__).with_name("tab_bindings.json")
-SESSIONS = session_dir(Path(__file__).resolve().parent)
+BRIDGE = TERMINAL_BRIDGE
+TAB_BINDINGS = STATE_DIR / "tab_bindings.json"
+SESSIONS = session_dir(STATE_DIR)
 _TAB_ID = re.compile(r"[1-9]\d{0,9}:[1-9]\d{0,19}")
 
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 
 
@@ -23,6 +24,27 @@ def ffmpeg_executable() -> str:
     """Prefer the per-user installation and keep PATH support for manual setups."""
     installed = DATA_DIR / "tools" / "ffmpeg.exe"
     return str(installed) if installed.is_file() else "ffmpeg"
+
+
+def installed_paths(home, data):
+    """Keep packaged apps out of the extraction folder, including the Stop hook."""
+    state = data / "state"
+    bridge = data / "app" / "TerminalBridge.exe"
+    hooks = home / ".claude" / "hooks"
+    if any((hooks / name).is_file() for name in ("reader_preferences.json", "las_upp_gui.json",
+                                                 "reader_hook.py", "las_upp.py")):
+        state = hooks
+        if not bridge.is_file():
+            bridge = hooks / bridge.name
+    state.mkdir(parents=True, exist_ok=True)
+    return state, bridge
+
+
+if getattr(sys, "frozen", False):
+    STATE_DIR, TERMINAL_BRIDGE = installed_paths(Path.home(), DATA_DIR)
+else:
+    STATE_DIR = Path(__file__).resolve().parent
+    TERMINAL_BRIDGE = STATE_DIR / "TerminalBridge.exe"
 
 
 def session_dir(folder):
