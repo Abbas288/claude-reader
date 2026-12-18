@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 import terminal_tabs as terminal
-from reader_paths import DATA_DIR, TEXT_DIR
+from reader_paths import DATA_DIR, TEXT_DIR, ffmpeg_executable
 
 MODELS = {"sv": "sv_SE-nst-medium.onnx", "en": "en_US-lessac-medium.onnx"}
 EDGE_VOICES = {"sv": "sv-SE-SofieNeural", "en": "en-US-JennyNeural"}
@@ -365,7 +365,7 @@ class PiperSession:
             if not await self.process.stdout.readline() or not wav.is_file():
                 raise RuntimeError("Piper returned no audio")
             encoder = await asyncio.create_subprocess_exec(
-                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(wav), "-ac", "1",
+                ffmpeg_executable(), "-nostdin", "-loglevel", "error", "-y", "-i", str(wav), "-ac", "1",
                 "-ar", "24000", "-b:a", "48k", "-write_xing", "0", "-id3v2_version", "0", str(mp3),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
             try:

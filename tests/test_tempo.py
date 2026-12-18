@@ -6,7 +6,7 @@ import wave
 from array import array
 from contextlib import aclosing
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from test_support import gui
 from test_navigation import wait_for_playback
@@ -223,6 +223,40 @@ class LiveTempo(unittest.IsolatedAsyncioTestCase):
                 self.player.stop()
                 await job
 
+
+
+class FFmpegLocation(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Claude Reader"
+        self.enterContext(patch.object(gui["reader_paths"], "DATA_DIR", root))
+        self.exe = root / "tools" / "ffmpeg.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.clip = root / "sample.mp3"
+        self.spawn = self.enterContext(patch.object(asyncio, "create_subprocess_exec", side_effect=OSError()))
+
+    def test_existing_installs_fall_back_to_path_without_a_binary(self):
+        resolve = gui["reader_paths"].ffmpeg_executable
+        self.assertEqual(resolve(), "ffmpeg")
+        self.exe.mkdir()
+        self.assertEqual(resolve(), "ffmpeg")
+
+    async def test_piper_encodes_with_installed_ffmpeg(self):
+        self.exe.touch()
+        session = gui["reader_hook"].PiperSession()
+        session.process = Mock()
+        session.process.stdin.drain = AsyncMock()
+        session.process.stdout.readline = AsyncMock(return_value=b"ready")
+        self.clip.with_suffix(".wav").write_bytes(b"sample")
+        with self.assertRaises(OSError):
+            await session.write_clip("Sample", self.clip)
+        self.assertEqual(self.spawn.await_args.args[0], str(self.exe))
+
+    async def test_tempo_decodes_with_installed_ffmpeg(self):
+        self.exe.touch()
+        audio = gui["tempo_audio"]
+        with self.assertRaises(audio.TempoUnavailable):
+            await anext(audio.pcm_blocks(self.clip, 0, 1.5))
+        self.assertEqual(self.spawn.await_args.args[0], str(self.exe))
 
 
 class TempoAudio(unittest.IsolatedAsyncioTestCase):

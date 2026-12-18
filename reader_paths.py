@@ -19,6 +19,12 @@ CACHE_PREFIX = "NST-först:"
 WEB_QUEUE = DATA_DIR / "browser-queue"
 
 
+def ffmpeg_executable() -> str:
+    """Prefer the per-user installation and keep PATH support for manual setups."""
+    installed = DATA_DIR / "tools" / "ffmpeg.exe"
+    return str(installed) if installed.is_file() else "ffmpeg"
+
+
 def session_dir(folder):
     return existing_or_default(folder, "las_upp_fliksessioner", "tab_sessions")
 

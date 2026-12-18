@@ -6,6 +6,8 @@ import subprocess
 from collections import deque
 from contextlib import ExitStack, aclosing, asynccontextmanager
 
+from reader_paths import ffmpeg_executable
+
 
 RATE = 24_000
 BLOCK_BYTES = RATE * 2 * 40 // 1000  # 40 ms of signed 16-bit mono audio
@@ -25,7 +27,7 @@ async def pcm_blocks(path, start_ms, speed):
         filters += f",atempo={speed:g}"
     try:
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{seek / 1000:.3f}", "-i", str(path),
+            ffmpeg_executable(), "-nostdin", "-v", "error", "-ss", f"{seek / 1000:.3f}", "-i", str(path),
             "-vn", "-af", filters, "-ac", "1", "-ar", str(RATE), "-f", "s16le", "pipe:1",
             stdout=asyncio.subprocess.PIPE, stderr=subprocess.DEVNULL,
             limit=BLOCK_BYTES * 6, creationflags=subprocess.CREATE_NO_WINDOW)
