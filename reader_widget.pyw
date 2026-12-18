@@ -1927,9 +1927,10 @@ class Controller:
     def show_menu(self, e):
         if self.menu is not None:
             self.close_menu(self.menu)
-        if self.button_at(e.x, e.y) == "play":
+        target = self.button_at(e.x, e.y)
+        if target == "play":
             self.open_playback_menu()
-        else:
+        elif target == "source":
             self.open_menu(e.x_root, e.y_root, True)
 
     def place_popup(self, menu, *, above=None):

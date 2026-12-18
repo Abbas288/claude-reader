@@ -221,6 +221,19 @@ class SpeedWheel(ControllerTest):
 
 
 class PlaybackMenu(unittest.TestCase):
+    def test_only_the_arrow_opens_source_tools(self):
+        for target in ("source", "stop", None):
+            with self.subTest(target=target):
+                k = Mock(menu=None)
+                k.button_at.return_value = target
+                gui["Controller"].show_menu(k, SimpleNamespace(x=5, y=8, x_root=80, y_root=65))
+                if target == "source":
+                    k.open_menu.assert_called_once_with(80, 65, True)
+                else:
+                    k.open_menu.assert_not_called()
+                k.open_playback_menu.assert_not_called()
+                k.stop_playback.assert_not_called()
+
     def test_right_click_play_opens_playback_menu(self):
         k=Mock(menu=None)
         k.button_at.return_value="play"

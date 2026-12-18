@@ -870,6 +870,23 @@ class Autoplay(ControllerTest):
 
 
 class Pause(ControllerTest):
+    def test_only_left_click_stops_playback_in_both_layouts(self):
+        k = self.k
+        for compact in (True, False):
+            if k.compact != compact:
+                k.toggle_size()
+            k.root.update()
+            k.player._state, k.player._source, k.player._paused = "playing", self.other, False
+            x, y = round(k.layout.centers[2]*k.scale), k.height//2
+            k.backdrop.event_generate("<ButtonPress-3>", x=x, y=y)
+            k.backdrop.event_generate("<ButtonRelease-3>", x=x, y=y)
+            self.assertIsNone(k.menu)
+            self.assertEqual(k.player.state, "playing")
+            k.backdrop.event_generate("<ButtonPress-1>", x=x, y=y)
+            k.backdrop.event_generate("<ButtonRelease-1>", x=x, y=y)
+            self.assertEqual(k.player.state, "idle")
+        self.assertFalse(self.error)
+
     def test_inactive_stop_preserves_bookmark_but_pending_selection_can_be_cancelled(self):
         k = self.k
         player = k.player

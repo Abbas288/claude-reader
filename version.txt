@@ -1,11 +1,11 @@
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 8, 3, 0), prodvers=(1, 8, 3, 0),
+  ffi=FixedFileInfo(filevers=(1, 8, 4, 0), prodvers=(1, 8, 4, 0),
                     mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
   kids=[StringFileInfo([StringTable('040904B0', [
     StringStruct('FileDescription', 'Claude Reader – Swedish and English text-to-speech'),
-    StringStruct('FileVersion', '1.8.3'),
+    StringStruct('FileVersion', '1.8.4'),
     StringStruct('InternalName', 'Claude-reader'),
     StringStruct('OriginalFilename', 'Claude-reader.exe'),
     StringStruct('ProductName', 'Claude Reader'),
-    StringStruct('ProductVersion', '1.8.3')])]),
+    StringStruct('ProductVersion', '1.8.4')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])])
