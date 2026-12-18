@@ -372,10 +372,10 @@ internal static class TerminalBridge
             var commandLine = ReadCommandLine(entry.Pid);
             string[] args = SplitCommandLine(commandLine);
             if (args.Length == 0) return result;
-            result.Program = args.FirstOrDefault();
+            result.Program = args[0];
             result.IsClaude = entry.Exe.Equals("claude.exe", StringComparison.OrdinalIgnoreCase) ||
                 args.Skip(1).Any(a => a.Replace('/', '\\').EndsWith(@"\@anthropic-ai\claude-code\cli.js", StringComparison.OrdinalIgnoreCase));
-            result.Interactive = result.IsClaude && args.Length > 0 &&
+            result.Interactive = result.IsClaude &&
                 !args.Skip(1).Any(a => a == "-p" || a == "--print" || a == "--headless" ||
                                       a == "--mcp-server" || a.StartsWith("--output-format", StringComparison.Ordinal));
             if (result.Interactive)
