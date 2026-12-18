@@ -177,6 +177,22 @@ class SourceSelection(ControllerTest):
             k.hide_tip()
         self.assertFalse(self.error)
 
+    def test_welcome_shows_the_registered_shortcut_without_taking_focus(self):
+        k = self.k
+        k.close_menu(k.menu)
+        for key in ("Ctrl+Alt+R", "Ctrl+Alt+Shift+R", None):
+            with self.subTest(key=key), patch.object(tk.Misc, "focus_force") as focus:
+                k.selection_shortcut = key
+                k.show_welcome()
+                text = k._tooltip_label.cget("text")
+                self.assertIn(key or "Ctrl+V", text)
+                self.assertNotIn("None", text)
+                focus.assert_not_called()
+                k.hide_tip()
+        k.player._state = "playing"
+        k.show_welcome()
+        self.assertIsNone(k.tips)
+
     def test_tooltips_follow_playback_without_repeating_the_shortcut_list(self):
         k = self.k
         k.close_menu(k.menu)

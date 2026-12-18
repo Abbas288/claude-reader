@@ -1582,7 +1582,16 @@ class Controller:
         text = f"Prefetch · {states['ready']}/{len(selected_sources)} ready"
         return f"{text} · {states['error']} failed" if states["error"] else text
 
-    def show_tip(self, name, notice=None):
+    def show_welcome(self):
+        if self.player.state != "idle" or self.tips or self.menu:
+            return
+        if self.selection_shortcut:
+            message = f"Select text in another app\nPress {self.selection_shortcut} to listen"
+        else:
+            message = "Copy text, click the player\nthen press Ctrl+V to listen"
+        self.show_tip(None, message, duration=8500)
+
+    def show_tip(self, name, notice=None, *, duration=2800):
         if notice:
             self.hide_tip()
         self._tooltip_timer = None
@@ -1599,7 +1608,7 @@ class Controller:
             return
         t.deiconify()
         if notice:
-            self._tooltip_timer = self.root.after(2800, self.hide_tip)
+            self._tooltip_timer = self.root.after(duration, self.hide_tip)
 
     def update_tip(self):
         t = self.tips
@@ -2885,7 +2894,10 @@ if __name__ == "__main__":
         try:
             reader_paths.import_tab_bindings(terminal.TAB_BINDINGS, reader_hook.write_atomic)
             watcher = terminal.TerminalWatcher(terminal.TAB_BINDINGS) if terminal.BRIDGE.is_file() else None
-            Controller(watcher).root.mainloop()
+            controller = Controller(watcher)
+            if "--welcome" in sys.argv:
+                controller.root.after(500, controller.show_welcome)
+            controller.root.mainloop()
         except Exception as error:
             reader_hook.log(f"Could not start widget: {error!r}")
             if not {"--background", "--bakgrund"}.intersection(sys.argv):
