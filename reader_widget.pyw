@@ -1527,8 +1527,7 @@ class Controller:
             else:
                 if self.menu is not None:
                     self.close_menu(self.menu)
-                self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty(),
-                                actions=key_name == "F10")
+                self.open_menu(actions=key_name == "F10")
                 return "break"
             if self._refresh_menu:
                 self._refresh_menu(False)
@@ -1542,7 +1541,7 @@ class Controller:
     def open_on_hover(self):
         self._tooltip_timer = None
         if self.hover == "source" and self.menu is None and self.press is None:
-            self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty()+self.height, via_hover=True)
+            self.open_menu(via_hover=True)
 
     def tooltip_text(self, name):
         selected = self.names.get(self.selected)
@@ -1931,7 +1930,7 @@ class Controller:
         if target == "play":
             self.open_playback_menu()
         elif target == "source":
-            self.open_menu(e.x_root, e.y_root, True)
+            self.open_menu(actions=True)
 
     def place_popup(self, menu, *, above=None):
         menu.update_idletasks()
@@ -2217,7 +2216,7 @@ class Controller:
         self.bind_playback_keys(menu)
         menu.focus_force()
 
-    def open_menu(self, x, y, actions=False, via_hover=False):
+    def open_menu(self, *, actions=False, via_hover=False):
         if not via_hover:
             self.set_hover(None)
         if self.menu is not None:
@@ -2811,7 +2810,7 @@ class Controller:
                 sources_changed = self.refresh_sources()
                 self.switch_source()
                 if self.menu is None:
-                    self.open_menu(self.root.winfo_rootx(), self.root.winfo_rooty() + self.height)
+                    self.open_menu()
                 elif self._refresh_menu is not None:
                     self._refresh_menu(sources_changed, follow_selection=True)
             elif name == "play":

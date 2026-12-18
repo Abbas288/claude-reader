@@ -228,7 +228,7 @@ class PlaybackMenu(unittest.TestCase):
                 k.button_at.return_value = target
                 gui["Controller"].show_menu(k, SimpleNamespace(x=5, y=8, x_root=80, y_root=65))
                 if target == "source":
-                    k.open_menu.assert_called_once_with(80, 65, True)
+                    k.open_menu.assert_called_once_with(actions=True)
                 else:
                     k.open_menu.assert_not_called()
                 k.open_playback_menu.assert_not_called()

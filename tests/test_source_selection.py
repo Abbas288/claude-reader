@@ -277,7 +277,7 @@ class SourceSelection(ControllerTest):
         k = self.k
         with patch.object(k.root, "clipboard_get", return_value="First private paragraph.") as read:
             k.close_menu(k.menu)
-            k.open_menu(170, 170, actions=True)
+            k.open_menu(actions=True)
             buttons = {w.cget("text"):w for r in k.menu.winfo_children()[0].winfo_children()[1:]
                        for w in r.winfo_children() if isinstance(w, tk.Button)}
             self.assertTrue(buttons["Paste"].cget("image"))
@@ -358,7 +358,7 @@ class SourceSelection(ControllerTest):
     def test_remove_tracks_the_selection_in_an_open_menu(self):
         k = self.k
         k.close_menu(k.menu)
-        k.open_menu(170, 170, actions=True)
+        k.open_menu(actions=True)
 
         def removal():
             return [w for row in k.menu.winfo_children()[0].winfo_children()[1:]
@@ -398,7 +398,7 @@ class SourceSelection(ControllerTest):
     def test_actions_are_labeled_and_prefetch_aligns_with_the_header(self):
         k = self.k
         k.close_menu(k.menu)
-        k.open_menu(170, 170, actions=True)
+        k.open_menu(actions=True)
         k.root.update()
         frame = k.menu.winfo_children()[0]
         table = frame.winfo_children()[0]
@@ -438,7 +438,7 @@ class SourceSelection(ControllerTest):
         for dpi in (96, 120, 144, 168, 192):
             with self.subTest(dpi=dpi), patch.object(gui["user32"], "GetDpiForWindow", return_value=dpi):
                 k.rescale()
-                k.open_menu(170, 170)
+                k.open_menu()
                 k.root.update()
                 button = self.button("Clipboard")
                 width, requested = button.winfo_width(), button.winfo_reqwidth()
@@ -488,7 +488,7 @@ class SourceSelection(ControllerTest):
             return bind(widget, event, callback, *args, **kwargs)
         self.tabs.tabs.update({f"{n}:{n}": f"Report {n}" for n in range(20)})
         with patch.object(tk.Toplevel, "bind", capture):
-            k.open_menu(170, 170)
+            k.open_menu()
         k.root.update()
         menu = k.menu
         frame = menu.winfo_children()[0]
@@ -539,7 +539,7 @@ class SourceSelection(ControllerTest):
         with patch.object(tk.Toplevel, "after", capture), patch.dict(gui, time=clock), patch.object(
                 k.root, "winfo_pointerxy", return_value=(-5000, -5000)), patch.object(
                 tk.Misc, "focus_force") as focus:
-            k.open_menu(170, 170, via_hover=True)
+            k.open_menu(via_hover=True)
             menu = k.menu
             def decline(*args, **kwargs):
                 clock.monotonic.return_value = 13
@@ -603,7 +603,7 @@ class SourceSelection(ControllerTest):
             return bind(button, event, callback, *args, **kwargs)
 
         with patch.object(tk.Button, "bind", capture):
-            k.open_menu(170, 170)
+            k.open_menu()
             source_menu = k.menu
             bindings[self.button("demo"), "<Return>"](None)
         self.assertEqual(k.selected, self.demo)
@@ -666,7 +666,7 @@ class SourceSelection(ControllerTest):
     def setUp(self):
         super().setUp()
         self.start_controller(self.tabs)
-        self.k.open_menu(170, 170)
+        self.k.open_menu()
         self.k.root.update()
 
     def rows(self):

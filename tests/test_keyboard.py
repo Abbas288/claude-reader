@@ -2,7 +2,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from test_support import gui
 
 
@@ -78,7 +78,7 @@ class Keyboard(unittest.TestCase):
         self.assertEqual([x.args[0] for x in k.choose_language.call_args_list],["en","sv","auto"])
         self.assertEqual([x.args[0] for x in k.player.jump_by.call_args_list],[-10,10])
         self.assertEqual([x.args[0] for x in k.choose_speed.call_args_list],[1.25,0.75,1,1])
-        self.assertEqual([x.kwargs["actions"] for x in k.open_menu.call_args_list],[False,True])
+        self.assertEqual(k.open_menu.call_args_list, [call(actions=False), call(actions=True)])
 
     def test_windows_message_wakes_widget(self):
         k=gui["Controller"].__new__(gui["Controller"])
