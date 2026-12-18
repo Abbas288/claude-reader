@@ -1,8 +1,10 @@
+import time
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from test_support import gui
+from test_source_selection import ControllerTest
 import widget_surface as surface
 
 
@@ -26,6 +28,196 @@ class ProgressRing(unittest.TestCase):
                     if percent >= 75:
                         self.assertLess(x, center)
                         self.assertLessEqual(y, height / 2)
+
+
+class SpeedWheel(ControllerTest):
+    def setUp(self):
+        super().setUp()
+        self.start_controller(self.tabs)
+        k = self.k
+        k.player._state, k.player._source = "playing", self.other
+        k.player._position, k.player._duration = 15250, 90000
+        self.changes = self.enterContext(patch.object(k, "choose_speed", wraps=k.choose_speed))
+        k.open_playback_menu()
+        k.root.update()
+        self.assertIsNotNone(k.speed_wheel)
+        self.wheel = k.speed_wheel
+        self.width = self.wheel.winfo_width()
+        self.save = self.enterContext(patch.object(k, "save"))
+
+    def send(self, event, x=.5, **kwargs):
+        self.wheel.event_generate(event, x=round(x*self.width), y=self.wheel.winfo_height()//2, **kwargs)
+
+    def click(self, x):
+        self.send("<ButtonPress-1>", x)
+        self.send("<ButtonRelease-1>", x)
+
+    def settle(self):
+        time.sleep(.21)
+        self.k.root.update()
+        self.assertFalse(self.error)
+
+    def test_adjacent_values_and_reset_keep_layout_and_limits(self):
+        k = self.k
+        size = k.menu.winfo_width(), k.menu.winfo_height()
+        self.assertLessEqual(size[0], 150*k.scale)
+        self.assertEqual(self.wheel.value, 1)
+        self.click(.1)
+        self.click(.1)
+        self.assertEqual(k.player.speed, .75)
+        self.changes.assert_called_once_with(.75)
+        self.save.assert_called_once()
+        for expected in (1, 1.25, 1.5, 1.75, 2, 2):
+            self.click(.85)
+            self.assertEqual(k.player.speed, expected)
+        self.assertEqual(self.save.call_count, 6)
+        self.click(.5)
+        self.click(.5)
+        self.assertEqual(k.player.speed, 1)
+        self.assertEqual(self.save.call_count, 7)
+        self.assertEqual(self.changes.call_count, 7)
+        self.settle()
+        self.assertEqual((k.menu.winfo_width(), k.menu.winfo_height()), size)
+        self.assertEqual(k.player.playback_time()[0], 15250)
+
+    def test_wheel_coalesces_fractional_deltas_without_seeking(self):
+        k = self.k
+        k.player._paused = True
+        for _ in range(10):
+            self.send("<MouseWheel>", delta=30)
+        self.assertEqual(self.wheel.value, 1.5)
+        self.assertEqual(k.player.speed, 1)
+        self.save.assert_not_called()
+        self.settle()
+        self.save.assert_called_once()
+        self.assertEqual(k.player.speed, 1.5)
+        self.assertEqual(k.player._jump_ms, 0)
+        self.assertEqual(k.player.state, "paused")
+        self.assertEqual(k.player.playback_time()[0], 15250)
+        self.send("<MouseWheel>", delta=-240)
+        self.settle()
+        self.assertEqual(k.player.speed, 1)
+
+    def test_partial_scroll_does_not_consume_a_later_opposite_step(self):
+        self.send("<MouseWheel>", delta=60)
+        self.settle()
+        self.send("<MouseWheel>", delta=-120)
+        self.settle()
+        self.assertEqual(self.k.player.speed, .75)
+        self.save.assert_called_once()
+
+    def test_speed_keys_and_pointer_wheel_stay_local_to_the_control(self):
+        k = self.k
+        wheel = self.wheel
+        self.assertEqual(str(wheel.cget("takefocus")), "1")
+        for event in ("<Left>", "<Right>", "<space>", "<Return>", "<MouseWheel>"):
+            self.assertTrue(wheel.bind(event))
+        menu = k.menu
+        def scroll_at(x, y):
+            menu.event_generate("<MouseWheel>", x=x-menu.winfo_rootx(), y=y-menu.winfo_rooty(), delta=120)
+        x, y = wheel.winfo_rootx()+20, wheel.winfo_rooty()+5
+        scroll_at(x, y+wheel.winfo_height())
+        self.assertEqual(wheel.value, 1)
+        scroll_at(x, y)
+        self.assertEqual(wheel.value, 1.25)
+        k.step_speed(1)
+        self.assertEqual(k.player.speed, 1.5)
+        wheel.reset()
+        self.settle()
+        self.assertEqual(k.player.speed, 1)
+        self.assertEqual(k.player._jump_ms, 0)
+        self.assertEqual(self.save.call_count, 2)
+
+    def test_labels_roll_and_snap_to_the_center(self):
+        wheel = self.wheel
+        def visible():
+            return {wheel.itemcget(i, "text"): wheel.coords(i)[0] for i in wheel.find_all()
+                    if wheel.type(i) == "text" and wheel.itemcget(i, "state") != "hidden"}
+        start = visible()
+        self.assertEqual(set(start), {"0.75×", "1×", "1.25×"})
+        self.assertAlmostEqual(start["1×"], self.width/2, delta=1)
+        self.send("<ButtonPress-1>")
+        self.send("<B1-Motion>", .30)
+        self.assertLess(visible()["1.25×"], start["1.25×"])
+        self.assertGreater(visible()["1.25×"], start["1×"])
+        self.send("<ButtonRelease-1>", .30)
+        self.settle()
+        self.assertAlmostEqual(visible()["1.25×"], self.width/2, delta=1)
+        self.assertEqual(set(visible()), {"1×", "1.25×", "1.5×"})
+        self.assertEqual(self.k.player.speed, 1.25)
+
+    def test_keyboard_reset_cancels_the_drag_and_does_not_seek(self):
+        k = self.k
+        k.close_menu(k.menu)
+        bindings = {}
+        bind = tk.Canvas.bind
+        def capture(canvas, event, callback, *args, **kwargs):
+            bindings[canvas, event] = callback
+            return bind(canvas, event, callback, *args, **kwargs)
+        with patch.object(tk.Canvas, "bind", capture):
+            k.open_playback_menu()
+        k.root.update()
+        self.wheel = k.speed_wheel
+        def press(name):
+            self.assertEqual(bindings[self.wheel, f"<{name}>"](None), "break")
+        press("Right")
+        self.assertEqual(k.player.speed, 1.25)
+        press("Left")
+        self.assertEqual(k.player.speed, 1)
+        press("Right")
+        self.send("<ButtonPress-1>")
+        self.send("<B1-Motion>", .14)
+        press("Return")
+        self.send("<ButtonRelease-1>", .14)
+        self.assertEqual(k.player.speed, 1)
+        press("Left")
+        press("space")
+        self.assertEqual(k.player.speed, 1)
+        self.assertEqual(k.player.state, "playing")
+        self.assertEqual(k.player._jump_ms, 0)
+        self.assertFalse(self.error)
+
+    def test_drag_previews_then_commits_once_even_outside_the_wheel(self):
+        self.send("<ButtonPress-1>")
+        for x in (.47, .12, -.18, -2):
+            self.send("<B1-Motion>", x)
+        self.k._refresh_menu(False)
+        self.assertEqual(self.wheel.value, 2)
+        self.assertEqual(self.k.player.speed, 1)
+        self.save.assert_not_called()
+        self.send("<ButtonRelease-1>", -2)
+        self.assertEqual(self.k.player.speed, 2)
+        self.save.assert_called_once()
+        self.send("<ButtonPress-1>")
+        self.send("<B1-Motion>", .87)
+        self.send("<ButtonRelease-1>", .87)
+        self.assertEqual(self.k.player.speed, 1.75)
+        self.assertEqual(self.save.call_count, 2)
+
+    def test_close_keeps_wheel_steps_and_cancels_unfinished_drag(self):
+        k = self.k
+        self.send("<MouseWheel>", delta=120)
+        k.close_menu(k.menu)
+        self.assertEqual(k.player.speed, 1.25)
+        k.open_playback_menu()
+        k.root.update()
+        self.wheel = k.speed_wheel
+        self.send("<ButtonPress-1>")
+        self.send("<B1-Motion>", .1)
+        k.close_menu(k.menu)
+        self.settle()
+        self.save.assert_called_once()
+        self.assertEqual(k.player.speed, 1.25)
+
+    def test_new_source_inherits_final_wheel_speed_without_late_edits(self):
+        k = self.k
+        self.send("<MouseWheel>", delta=240)
+        k.read_selection(gui["DESKTOP_KEY"], "Selection", "Sample.")
+        self.assertEqual(k.player.speed, 1.5)
+        k.choose_speed(.75)
+        self.settle()
+        self.assertEqual(k.player.speed, .75)
+        self.assertEqual(self.wheel.value, .75)
 
 
 class PlaybackMenu(unittest.TestCase):
@@ -71,23 +263,14 @@ class PlaybackMenu(unittest.TestCase):
             self.assertEqual(k.player.state, "playing")
             self.assertEqual(pause.cget("text"), "Pause")
             width = menu.winfo_reqwidth()
-            buttons["+"].invoke()
+            wheel = k.speed_wheel
+            wheel.step(1)
             self.assertEqual(k.player.speed,1.25)
             k.save.assert_called_once()
             menu.update_idletasks()
             self.assertEqual(menu.winfo_reqwidth(), width)
-            reset = buttons["1×"]
-            self.assertEqual(reset.cget("text"), "1.25×")
-            reset.invoke()
-            self.assertEqual(k.player.speed, 1)
-            self.assertEqual(reset.cget("text"), "1×")
-            for label, speeds in (("−", (.75,)), ("+", (1, 1.25, 1.5, 1.75, 2))):
-                for speed in speeds:
-                    buttons[label].invoke()
-                    self.assertEqual(k.player.speed, speed)
-                    self.assertEqual(reset.cget("text"), f"{speed:g}×")
-                self.assertEqual(str(buttons[label].cget("state")), "disabled")
-            reset.invoke()
+            self.assertEqual(wheel.value, 1.25)
+            wheel.reset()
             self.assertEqual(k.player.speed, 1)
             self.assertIs(k.menu,menu)
             buttons["−10 s"].invoke()

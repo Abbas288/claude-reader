@@ -640,14 +640,14 @@ class SourceSelection(ControllerTest):
         controls = {w.cget("text"): w for w in buttons(k.menu)}
         k.root.update()
         width = k.menu.winfo_reqwidth()
-        plus = controls["+"]
-        resting = str(plus.cget("image"))
-        plus.event_generate("<Enter>", x=5, y=5)
+        language = controls["EN"]
+        resting = str(language.cget("image"))
+        language.event_generate("<Enter>", x=5, y=5)
         k.root.update()
-        self.assertNotEqual(str(plus.cget("image")), resting)
-        plus.event_generate("<Leave>")
+        self.assertNotEqual(str(language.cget("image")), resting)
+        language.event_generate("<Leave>")
         k.root.update()
-        self.assertEqual(str(plus.cget("image")), resting)
+        self.assertEqual(str(language.cget("image")), resting)
         selected = str(controls["Auto"].cget("image"))
         self.assertTrue(selected)
         self.assertNotEqual(selected, str(controls["EN"].cget("image")))

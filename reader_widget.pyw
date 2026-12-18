@@ -33,6 +33,7 @@ from reader_paths import AUDIO_CACHE, WEB_QUEUE
 import terminal_tabs as terminal
 import tempo_audio
 from widget_surface import MINI, NORMAL, WidgetSurface, ViewState, menu_icon_data, round_popup
+from speed_wheel import SPEEDS, SpeedWheel
 
 if getattr(sys, "frozen", False):
     # Use the same data directory as the standalone hook after packaging.
@@ -184,8 +185,6 @@ class SynthesisSlots:
                 self._available -= 1
                 self._running.add(key)
                 ticket.set_result(None)
-
-SPEEDS = (0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 
 
 def mp3_duration(file):
@@ -1166,6 +1165,8 @@ def tooltip_window(parent):
 
 
 class Controller:
+    speed_wheel: SpeedWheel | None = None
+
     def __init__(self, terminal_watcher=None):
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         self.root = tk.Tk()
@@ -1301,6 +1302,8 @@ class Controller:
             i = names.index(self.selected) if self.selected in names else -1
             name = names[(i + 1) % len(names)]
         if name in self.sources and self.selected != name:
+            if self.speed_wheel:
+                self.speed_wheel.finish()
             if name != DESKTOP_KEY:
                 self.desktop_reader.cancel()
             web = name in self._web_sources
@@ -1516,6 +1519,8 @@ class Controller:
             elif key_name in languages:
                 self.choose_language(languages[key_name])
             elif key_name in ("0", "KP_0"):
+                if self.speed_wheel:
+                    return self.speed_wheel.reset()
                 self.choose_speed(1.0)
             elif key_name in ("plus", "minus", "KP_Add", "KP_Subtract"):
                 self.step_speed(1 if key_name in ("plus", "KP_Add") else -1)
@@ -2146,16 +2151,9 @@ class Controller:
         play = button(0, 1, "Play", toggle)
         forward = button(0, 2, "+10 s", lambda: self.player.jump_by(10))
 
-        def change_speed(step):
-            if step:
-                self.step_speed(step)
-            else:
-                self.choose_speed(1.0)
-            update()
-        minus = button(1, 0, "−", lambda: change_speed(-1))
-        value = button(1, 1, "1.25×", lambda: change_speed(0))
-        controls.columnconfigure(1, minsize=max(round(46*self.scale), value.winfo_reqwidth()))
-        plus = button(1, 2, "+", lambda: change_speed(1))
+        wheel = self.speed_wheel = SpeedWheel(controls, self.scale, self.player.speed, self.choose_speed)
+        wheel.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(pad//2, 0))
+        menu.bind("<MouseWheel>", wheel.scroll)
         choices = {}
         for i, (code, label) in enumerate((("auto", "Auto"), ("sv", "SV"), ("en", "EN"))):
             choices[code] = button(2, i, label, lambda lang=code: self.choose_language(lang))
@@ -2193,11 +2191,9 @@ class Controller:
             last_controls = current_controls
             action = "Pause" if state in ("playing", "loading") else "Play"
             play.configure(text=action, image=icons[action])
-            for b, allowed in ((back, active), (forward, active), (play, can_play),
-                                (minus, self.player.speed > SPEEDS[0]),
-                                (plus, self.player.speed < SPEEDS[-1])):
+            for b, allowed in ((back, active), (forward, active), (play, can_play)):
                 b.configure(state="normal" if allowed else "disabled", cursor="hand2" if allowed else "arrow")
-            value.configure(text=f"{self.player.speed:g}×")
+            wheel.sync(self.player.speed)
             for code, choice in choices.items():
                 selected = code == language
                 choice.configure(image=pills[fg if selected else panel], fg=bg if selected else fg,
@@ -2695,6 +2691,9 @@ class Controller:
 
     def close_menu(self, menu):
         if menu == self.menu:
+            if self.speed_wheel:
+                self.speed_wheel.finish()
+                self.speed_wheel = None
             self.menu = None
             self._refresh_menu = None
             menu.destroy()
@@ -2756,13 +2755,19 @@ class Controller:
             return "break"
 
     def step_speed(self, step):
+        if self.speed_wheel:
+            return self.speed_wheel.step(step)
         index = SPEEDS.index(self.player.speed) + step
         if 0 <= index < len(SPEEDS):
             self.choose_speed(SPEEDS[index])
 
     def choose_speed(self, speed):
+        if self.player.speed == speed:
+            return
         self.player.set_speed(speed)
         self.save()
+        if self._refresh_menu:
+            self._refresh_menu(False)
 
     def on_motion(self, e):
         if self.press is None:

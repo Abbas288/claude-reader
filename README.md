@@ -16,7 +16,7 @@ The app must expose selected text through Windows UI Automation. Password fields
 
 - Hover over the arrow to pick a source, or click it to cycle through sources. Select **…** in the list to show or hide tools. Right-click the arrow to open the list with tools visible.
 - Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2× while preserving voice pitch. A ring around Play shows progress once the duration is known.
-- Right-click Play to pause, resume, skip or change speed. Use **−** and **+** to adjust speed or click the value to reset to 1×. Click or drag the timeline to seek within the available audio, even while paused. A time such as **0:20+** means the first 20 seconds are ready and more audio is coming.
+- Right-click Play to pause, resume, skip or change speed. Scroll over the speed wheel, drag it sideways or click a neighboring speed. Click the center to reset to 1×. Click or drag the timeline to seek within the available audio, even while paused. A time such as **0:20+** means the first 20 seconds are ready and more audio is coming.
 - Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs or quit and reopen the player. Press Play to resume one of the last 16 unfinished Claude responses. Bookmarks store a source ID, timestamp, text hash and playback position. A changed answer starts at the beginning. Browser positions last only until you quit.
 - Enable prefetch per source or turn on autoplay for the selected source. In the download column, a clock means preparing, a play symbol means playback can start, a check means ready and an exclamation mark indicates a failure. Hover for details.
@@ -24,6 +24,8 @@ The app must expose selected text through Windows UI Automation. Password fields
 - Copy text from any app, press **Ctrl+Alt+U**, then **Ctrl+V**. The clipboard button under **…** does the same. Each paste replaces the previous Clipboard selection. Empty or oversized pastes leave playback alone. To remove a temporary selection and its audio, select it and use the trash icon under **…** or press **Delete** on its row.
 
 ## Playback speed
+
+Drag left for faster speech or right for slower speech. Release to apply the speed in the center. The wheel stops at 0.75× and 2×. Scrolling over the main Play button still skips ten seconds.
 
 Press **−** or **+** in the player to change tempo and **0** to return to 1×. The player runs FFmpeg's `atempo` filter locally on the original recording. It keeps playing while the new tempo loads. Changing speed does not request new speech. Seeking and bookmarks use the original timeline.
 
@@ -85,7 +87,7 @@ Start-Process (Join-Path $app 'Claude-reader.exe')
 
 ### Updating an existing installation
 
-Close the player and back up the existing app and hook files. To upgrade from 1.5, 1.6 or 1.7 to 1.8, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged. If running from source, keep `tempo_audio.py`, `desktop_selection.py` and the compiled `SelectionBridge.exe` beside `reader_widget.pyw`.
+Close the player and back up the existing app and hook files. To upgrade from 1.5 or later, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged. If running from source, keep `tempo_audio.py`, `desktop_selection.py`, `speed_wheel.py` and the compiled `SelectionBridge.exe` beside `reader_widget.pyw`.
 
 For versions before 1.5, also copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
 
@@ -141,6 +143,7 @@ Press **Ctrl+Alt+R** in another app to read selected text, or **Ctrl+Alt+U** to 
 | A / S / E | Automatic language detection / Swedish / English |
 | − / + | Change speed |
 | 0 | Reset speed to 1× |
+| Tab to the speed wheel | Use ← / → to change speed and Enter or Space to reset it |
 | ↓, ↑, Enter | Pick a source and return to the player. Press Space to play. |
 | Type a name | Focus a matching source in the list without changing playback |
 | Home / End, PgUp / PgDn in list | Move to the first or last source, or move by eight rows |

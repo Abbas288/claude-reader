@@ -51,7 +51,7 @@ class Placement(unittest.TestCase):
                 self.assertLessEqual(m.winfo_rooty()+m.winfo_height(), b)
                 self.assertGreaterEqual(m.winfo_rooty(), t)
                 track = next(w for row in frame.winfo_children() for w in row.winfo_children()
-                            if isinstance(w, tk.Canvas))
+                            if isinstance(w, tk.Canvas) and w is not k.speed_wheel)
                 k.player._duration = None
                 k.player._buffered_ms = 20000
                 k._refresh_menu(False)
