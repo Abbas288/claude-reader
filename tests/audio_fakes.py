@@ -1,4 +1,3 @@
-import asyncio
 import threading
 import time
 from pathlib import Path
@@ -19,26 +18,16 @@ def wait_until(condition, pump=lambda: None, seconds=6):
 
 class FakeAudio:
     def __init__(self):
-        self.concurrent = self.max_concurrent = 0
         self.parts = []
         self.played = []
         self.current_item = None
         self.state = "stopped"
         self.confirmed = False
         self.allow_finish = threading.Event()
-        self.network_error = False
 
     async def synthesis(self, text, file):
         self.parts.append(text)
-        self.concurrent += 1
-        self.max_concurrent = max(self.max_concurrent, self.concurrent)
-        try:
-            await asyncio.sleep(.035 if len(text)%2 else .075)
-            if self.network_error:
-                raise hook.TransientSpeechError("Simulated network failure")
-            file.write_bytes(text.encode("utf-8") + b"\0")
-        finally:
-            self.concurrent -= 1
+        file.write_bytes(text.encode("utf-8"))
 
     def mci(self, row):
         command, _, _ = row.partition(" ")

@@ -177,6 +177,27 @@ class SpeechStartup(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await gui["Player"]()._synthesize("Hi.", path), [path])
             self.assertEqual(path.read_bytes(), b"local")
 
+    async def test_partial_audio_is_discarded_before_retrying_and_splitting(self):
+        first, second = "A" * 49, "B" * 50
+        text = f"{first} {second}"
+        attempts = []
+
+        async def synthesize(chunk, file):
+            self.assertFalse(file.exists())
+            attempts.append(chunk)
+            if chunk == text:
+                file.write_bytes(b"partial")
+                raise h.TransientSpeechError("Interrupted")
+            file.write_bytes(chunk.encode())
+
+        with tempfile.TemporaryDirectory() as root, patch.object(h, "synthesize", synthesize), patch(
+                "asyncio.sleep", new_callable=AsyncMock):
+            path = Path(root) / "clip.mp3"
+            files = await gui["Player"]()._synthesize(text, path)
+            self.assertEqual(attempts, [text] * 3 + [first, second])
+            self.assertFalse(path.exists())
+            self.assertEqual([file.read_bytes() for file in files], [first.encode(), second.encode()])
+
     async def test_cloud_retries_temporary_failures_only(self):
         from aiohttp import ClientResponseError
         from edge_tts.exceptions import NoAudioReceived

@@ -19,8 +19,9 @@ class AppTest(unittest.TestCase):
                 for count in (1, 2):
                     player.start_playback("Sample text.", "web-local:x", 1)
                     wait_until(lambda: player.state == "idle" and len(audio.played) == count)
-                self.assertEqual(len(audio.parts), 1)
+                self.assertEqual(audio.parts, ["Sample text."])
                 file = audio.played[0][0]
+                self.assertEqual(audio.played, [(file, b"Sample text.")] * 2)
                 self.assertTrue(file.exists())
                 player.leave_source()
                 wait_until(lambda: not file.exists())
