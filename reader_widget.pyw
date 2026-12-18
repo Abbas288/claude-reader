@@ -2153,6 +2153,9 @@ class Controller:
 
         wheel = self.speed_wheel = SpeedWheel(controls, self.scale, self.player.speed, self.choose_speed)
         wheel.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(pad//2, 0))
+        attach_menu_tip, hide_menu_tip = self._menu_tips(menu)
+        attach_menu_tip(wheel, lambda: "Scroll to change speed")
+        wheel.bind("<<SpeedAdjust>>", hide_menu_tip)
         menu.bind("<MouseWheel>", wheel.scroll)
         choices = {}
         for i, (code, label) in enumerate((("auto", "Auto"), ("sv", "SV"), ("en", "EN"))):
@@ -2216,6 +2219,60 @@ class Controller:
         self.bind_playback_keys(menu)
         menu.focus_force()
 
+    def _menu_tips(self, menu):
+        spaces = round(5*self.scale)
+        icon_margin = round(2*self.scale)
+        menu_tip = tip_timer = None
+
+        def hide_menu_tip(_event=None):
+            nonlocal tip_timer, menu_tip
+            if tip_timer is not None:
+                menu.after_cancel(tip_timer)
+                tip_timer = None
+            if menu_tip is not None:
+                if menu_tip.winfo_exists():
+                    menu_tip.destroy()
+                menu_tip = None
+
+        def show_menu_tip(widget, text):
+            nonlocal tip_timer, menu_tip
+            tip_timer = None
+            if self.menu != menu or not widget.winfo_exists():
+                return
+            menu_tip = tooltip_window(menu)
+            tk.Label(menu_tip, text=text(), bg="#242424", fg="#f1f1f1", font=self.text_font,
+                     wraplength=round(240*self.scale), padx=spaces, pady=icon_margin).pack()
+            menu_tip.update_idletasks()
+            v, top, h, bottom = work_area(menu)
+            width, height = menu_tip.winfo_reqwidth(), menu_tip.winfo_reqheight()
+            round_popup(window_handle(menu_tip), width, height, round(5*self.scale))
+            xx = menu.winfo_rootx() + menu.winfo_width() + icon_margin
+            if xx+width > h:
+                xx = menu.winfo_rootx()-width-icon_margin
+            yy = widget.winfo_rooty() + (widget.winfo_height()-height)//2
+            move_window(menu_tip, max(v, min(h-width, xx)), max(top, min(bottom-height, yy)))
+            menu_tip.deiconify()
+
+        def attach_menu_tip(widget, text, focus_tip=False):
+            def schedule(_event):
+                nonlocal tip_timer
+                hide_menu_tip()
+                tip_timer = menu.after(450, lambda: show_menu_tip(widget, text))
+
+            widget.bind("<Enter>", schedule, add="+")
+            for event in ("<Leave>", "<ButtonPress-1>"):
+                widget.bind(event, hide_menu_tip, add="+")
+            if focus_tip:
+                widget.bind("<FocusIn>", schedule, add="+")
+                widget.bind("<FocusOut>", hide_menu_tip, add="+")
+
+        def on_destroy(event):
+            if event.widget is menu:
+                hide_menu_tip()
+
+        menu.bind("<Destroy>", on_destroy, add="+")
+        return attach_menu_tip, hide_menu_tip
+
     def open_menu(self, *, actions=False, via_hover=False):
         if not via_hover:
             self.set_hover(None)
@@ -2243,49 +2300,7 @@ class Controller:
         for shape in ("tools", "download", *status_labels):
             color = "#bbbbbb" if shape in ("download", "off", "on") else "#ffffff"
             icons[shape] = tk.PhotoImage(master=menu, data=menu_icon_data(shape, self.scale, color), format="png")
-        menu_tip = tip_timer = None
-
-        def hide_menu_tip(e=None):
-            nonlocal tip_timer, menu_tip
-            if tip_timer is not None:
-                menu.after_cancel(tip_timer)
-                tip_timer = None
-            if menu_tip is not None:
-                if menu_tip.winfo_exists():
-                    menu_tip.destroy()
-                menu_tip = None
-
-        def show_menu_tip(widget, text):
-            nonlocal tip_timer, menu_tip
-            tip_timer = None
-            if self.menu != menu or not widget.winfo_exists():
-                return
-            menu_tip = tooltip_window(menu)
-            tk.Label(menu_tip, text=text(), bg="#242424", fg=fg, font=self.text_font,
-                     wraplength=round(240*self.scale), padx=spaces, pady=icon_margin).pack()
-            menu_tip.update_idletasks()
-            v, top, h, bottom = work_area(menu)
-            width, height = menu_tip.winfo_reqwidth(), menu_tip.winfo_reqheight()
-            round_popup(window_handle(menu_tip), width, height, round(5*self.scale))
-            xx = menu.winfo_rootx() + menu.winfo_width() + icon_margin
-            if xx+width > h:
-                xx = menu.winfo_rootx()-width-icon_margin
-            yy = widget.winfo_rooty() + (widget.winfo_height()-height)//2
-            move_window(menu_tip, max(v, min(h-width, xx)), max(top, min(bottom-height, yy)))
-            menu_tip.deiconify()
-
-        def attach_menu_tip(widget, text, focus_tip=False):
-            def schedule(e):
-                nonlocal tip_timer
-                hide_menu_tip()
-                tip_timer = menu.after(450, lambda: show_menu_tip(widget, text))
-
-            widget.bind("<Enter>", schedule, add="+")
-            for event in ("<Leave>", "<ButtonPress-1>"):
-                widget.bind(event, hide_menu_tip, add="+")
-            if focus_tip:
-                widget.bind("<FocusIn>", schedule, add="+")
-                widget.bind("<FocusOut>", hide_menu_tip, add="+")
+        attach_menu_tip, hide_menu_tip = self._menu_tips(menu)
 
         more = tk.Button(table, text="Tools", image=icons["tools"], command=lambda: toggle_tools(),
                          cursor="hand2", relief="flat", bg=selection if actions else bg,
@@ -2323,9 +2338,8 @@ class Controller:
                 for timestamp in (release_time, focus_timer, pointer_timer):
                     if timestamp is not None:
                         menu.after_cancel(timestamp)
-                hide_menu_tip()
 
-        menu.bind("<Destroy>", cleanup_menu)
+        menu.bind("<Destroy>", cleanup_menu, add="+")
 
         def paint_row(key):
             marked = key == self.selected

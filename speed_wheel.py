@@ -33,6 +33,8 @@ class SpeedWheel(tk.Canvas):
         self._ends = [self.create_image(0, 0, image=self._cap, anchor="nw") for _ in range(2)]
         self._rail = self.create_rectangle(0, 0, 0, 0, fill=rail, outline="")
         self._center = self.create_image(0, 0, image=self._well, anchor="n")
+        self._cues = [self.create_line(0, 0, 0, 0, fill="#c2c2c2", width=scale,
+                                       tags="scroll-cue") for _ in range(2)]
         self._labels = [self.create_text(0, 0, text=f"{speed:g}×") for speed in SPEEDS]
         self.bind("<Configure>", self._layout)
         self.bind("<Motion>", self._motion)
@@ -57,6 +59,10 @@ class SpeedWheel(tk.Canvas):
         self.coords(self._ends[1], event.width-self._cap.width()-1, 1)
         self.coords(self._rail, end, 1, event.width-end, self._cap.height()+1)
         self.coords(self._center, event.width/2, 1)
+        x, s = event.width/2, self._scale
+        for cue, direction in zip(self._cues, (1, -1)):
+            y = event.height/2 - direction*9*s
+            self.coords(cue, x-2.5*s, y+direction*2*s, x, y, x+2.5*s, y+direction*2*s)
         self._draw()
 
     def _draw(self):
@@ -170,6 +176,7 @@ class SpeedWheel(tk.Canvas):
         return "break"
 
     def _select(self, index, defer=False):
+        self.event_generate("<<SpeedAdjust>>")
         self._cancel_drag()
         target = max(0, min(len(SPEEDS)-1, index))
         if target != self._index or not defer:

@@ -57,6 +57,79 @@ class SpeedWheel(ControllerTest):
         self.k.root.update()
         self.assertFalse(self.error)
 
+    def hover_speed(self):
+        menu = self.k.menu
+        after = menu.after
+
+        def schedule(delay, callback):
+            self.assertGreater(delay, 0)
+            return after(0, callback)
+
+        with patch.object(menu, "after", new=schedule):
+            self.send("<Enter>")
+
+    def test_scroll_cues_frame_the_current_speed(self):
+        wheel = self.wheel
+        cues = wheel.find_withtag("scroll-cue")
+        self.assertEqual(len(cues), 2)
+        height = wheel.winfo_height()
+        top, bottom = sorted((wheel.bbox(cue) for cue in cues), key=lambda box: box[1])
+        for left, _, right, _ in (top, bottom):
+            self.assertAlmostEqual((left + right) / 2, self.width / 2, delta=1)
+        self.assertLessEqual(top[3], height / 3)
+        self.assertGreaterEqual(bottom[1], 2 * height / 3)
+
+    def test_hover_explains_scrolling_without_covering_the_speed_control(self):
+        menu = self.k.menu
+        size = menu.winfo_width(), menu.winfo_height()
+
+        def tips():
+            return [w for w in menu.winfo_children() if isinstance(w, tk.Toplevel)]
+
+        self.hover_speed()
+        self.assertFalse(tips())
+        self.k.root.update()
+        self.assertEqual(len(tips()), 1)
+        tip = tips()[0]
+        self.assertTrue(tip.winfo_ismapped())
+        self.assertIn("Scroll to change speed", tip.winfo_children()[0].cget("text"))
+        self.assertTrue(tip.winfo_rootx() >= menu.winfo_rootx() + menu.winfo_width()
+                        or tip.winfo_rootx() + tip.winfo_width() <= menu.winfo_rootx())
+        self.assertEqual((menu.winfo_width(), menu.winfo_height()), size)
+        self.send("<MouseWheel>", delta=120)
+        self.assertFalse(tips())
+        self.settle()
+        self.assertEqual(self.k.player.speed, 1.25)
+        self.assertEqual(self.k.player._jump_ms, 0)
+
+    def test_speed_hint_is_cancelled_on_leave_press_or_close(self):
+        menu = self.k.menu
+        show_tip = Mock(wraps=gui["tooltip_window"])
+        with patch.dict(gui, tooltip_window=show_tip):
+            for event in ("<Leave>", "<ButtonPress-1>"):
+                self.hover_speed()
+                self.send(event)
+                self.k.root.update()
+                show_tip.assert_not_called()
+            before = set(menu.tk.call("after", "info"))
+            self.hover_speed()
+            timers = set(menu.tk.call("after", "info")) - before
+            self.assertTrue(timers)
+            self.k.close_menu(menu)
+            self.assertTrue(timers.isdisjoint(self.k.root.tk.call("after", "info")))
+            self.k.root.update()
+            show_tip.assert_not_called()
+        self.assertFalse(self.error)
+
+    def test_scrolling_over_play_still_seeks_instead_of_changing_speed(self):
+        k = self.k
+        k.close_menu(k.menu)
+        with patch.object(k.player, "jump_by") as jump:
+            for delta, seconds in ((120, 10), (-120, -10)):
+                k.root.event_generate("<MouseWheel>", x=k.width//2, y=k.height//2, delta=delta)
+                jump.assert_called_with(seconds)
+        self.changes.assert_not_called()
+
     def test_adjacent_values_and_reset_keep_layout_and_limits(self):
         k = self.k
         size = k.menu.winfo_width(), k.menu.winfo_height()
