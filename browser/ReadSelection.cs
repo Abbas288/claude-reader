@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
 class ReadSelection {
-    static int Main(string[] args) {
+    static int Main() {
         bool ok = false;
         string tmp = null, queued = null;
         try {

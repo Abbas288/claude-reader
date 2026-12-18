@@ -22,12 +22,12 @@ class LocalVoice(unittest.IsolatedAsyncioTestCase):
 
 class Selection(unittest.TestCase):
     def test_native_message_to_source_menu_and_back(self):
-        self.check_selection("title")
+        self.check_selection("title", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/", "--parent-window=0")
 
     def test_existing_extension_can_still_send_selections(self):
         self.check_selection("titel")
 
-    def check_selection(self, title_field):
+    def check_selection(self, title_field, *launch_args):
         # Hold the mutex to isolate this test even when the widget is closed.
         import ctypes
         from ctypes import wintypes
@@ -40,7 +40,11 @@ class Selection(unittest.TestCase):
             msg={"text":"A sample selection.",title_field:"A short title","sofie":False}
             body=json.dumps(msg).encode()
             host=stage/"browser"/"ReadSelection.exe"
-            p=subprocess.run([str(host)],input=struct.pack("<I",len(body))+body,capture_output=True,env={**os.environ,"LOCALAPPDATA":d},check=True)
+            p = subprocess.run([str(host), *launch_args], input=struct.pack("<I", len(body))+body,
+                               capture_output=True, env={**os.environ, "LOCALAPPDATA": d},
+                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(p.stdout[:4], struct.pack("<I", len(p.stdout)-4))
             self.assertTrue(json.loads(p.stdout[4:])["ok"])
             inbox=root/"Claude Reader"/"browser-queue"
             k=gui["Controller"].__new__(gui["Controller"])
