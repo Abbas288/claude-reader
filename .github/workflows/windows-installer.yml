@@ -39,7 +39,7 @@ jobs:
           python -B tests/run_hidden.py
           if ($LASTEXITCODE) { throw 'Player tests failed' }
           & ./tests/test_signing.ps1
-          $version = (Get-Item dist/Claude-Reader-Setup.exe).VersionInfo.ProductVersion.Trim()
+          $version = (Get-Item dist/ReadOnCue-Setup.exe).VersionInfo.ProductVersion.Trim()
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected installer version' }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Preserve the unsigned build for review
@@ -47,7 +47,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-installer
-          path: dist/Claude-Reader-Setup.exe
+          path: dist/ReadOnCue-Setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -84,14 +84,14 @@ jobs:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
           EXPECTED_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
         run: |
-          $checksum = & ./installer/verify-signature.ps1 -Path signed/Claude-Reader-Setup.exe -Version $env:RELEASE_VERSION -Publisher $env:EXPECTED_PUBLISHER
+          $checksum = & ./installer/verify-signature.ps1 -Path signed/ReadOnCue-Setup.exe -Version $env:RELEASE_VERSION -Publisher $env:EXPECTED_PUBLISHER
           Set-Content -LiteralPath signed/SHA256SUMS.txt -Value $checksum -Encoding ascii
       - name: Save verified files for manual release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-installer
           path: |
-            signed/Claude-Reader-Setup.exe
+            signed/ReadOnCue-Setup.exe
             signed/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7

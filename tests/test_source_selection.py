@@ -59,6 +59,10 @@ class ControllerTest(unittest.TestCase):
 
 
 class PreferenceUpgrade(ControllerTest):
+    def test_player_window_uses_the_current_product_name(self):
+        self.start_controller(self.tabs)
+        self.assertEqual(self.k.root.title(), "Read on Cue")
+
     def test_quit_and_resume_claude_after_reading_a_private_selection(self):
         k = gui["Controller"](self.tabs)
         with patch.object(gui["Player"], "_start_engine"), patch.object(gui["Player"], "start_playback", original_start):

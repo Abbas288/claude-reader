@@ -1,5 +1,5 @@
-Claude Reader
-https://github.com/Abbas288/claude-reader
+Read on Cue
+https://github.com/Abbas288/readoncue
 The MIT license in this folder covers the project's own code.
 
 Setup downloads these third-party components directly from their publishers.

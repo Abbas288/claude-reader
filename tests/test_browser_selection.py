@@ -27,6 +27,9 @@ class Selection(unittest.TestCase):
         browser = stage / "browser"
         host = json.loads((browser / "native-host.json").read_text("utf-8"))
         manifest = json.loads((browser / "extension/manifest.json").read_text("utf-8"))
+        self.assertEqual(manifest["name"], "Read on Cue")
+        self.assertIn("Read on Cue", host["description"])
+        self.assertEqual(host["name"], "se.upplasning.markering")
         digest = hashlib.sha256(base64.b64decode(manifest["key"])).hexdigest()[:32]
         extension_id = "".join(chr(ord("a") + int(n, 16)) for n in digest)
         self.assertEqual(host["allowed_origins"], [f"chrome-extension://{extension_id}/"])
@@ -37,9 +40,11 @@ class Selection(unittest.TestCase):
         self.check_selection("title", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/", "--parent-window=0")
 
     def test_existing_extension_can_still_send_selections(self):
-        self.check_selection("titel")
+        for folder in ("Claude Reader", "Claude-uppläsning"):
+            with self.subTest(folder=folder):
+                self.check_selection("titel", folder=folder)
 
-    def check_selection(self, title_field, *launch_args):
+    def check_selection(self, title_field, *launch_args, folder="Read on Cue"):
         # Hold the mutex to isolate this test even when the widget is closed.
         import ctypes
         from ctypes import wintypes
@@ -49,6 +54,9 @@ class Selection(unittest.TestCase):
         self.addCleanup(kernel.CloseHandle,wintypes.HANDLE(mutex))
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
+            if folder != "Read on Cue":
+                (root/"Claude Reader").mkdir()
+                (root/folder).mkdir(exist_ok=True)
             msg={"text":"A sample selection.",title_field:"A short title","sofie":False}
             body=json.dumps(msg).encode()
             host=stage/"browser"/"ReadSelection.exe"
@@ -58,7 +66,8 @@ class Selection(unittest.TestCase):
             self.assertEqual(p.returncode, 0)
             self.assertEqual(p.stdout[:4], struct.pack("<I", len(p.stdout)-4))
             self.assertTrue(json.loads(p.stdout[4:])["ok"])
-            inbox=root/"Claude Reader"/"browser-queue"
+            inbox=root/folder/"browser-queue"
+            self.assertEqual(len(list(inbox.glob("*.json"))), 1)
             k=gui["Controller"].__new__(gui["Controller"])
             k._claude_player=k.player=gui["Player"]()
             k.desktop_reader=Mock()

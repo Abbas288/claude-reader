@@ -3,7 +3,7 @@
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
-    <pe-file path="Claude-Reader-Setup.exe" product-name="Claude Reader" product-version="${version}">
+    <pe-file path="ReadOnCue-Setup.exe" product-name="Read on Cue" product-version="${version}">
       <authenticode-sign />
     </pe-file>
   </zip-file>

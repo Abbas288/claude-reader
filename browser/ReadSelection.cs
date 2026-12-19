@@ -21,8 +21,11 @@ class ReadSelection {
             string text = item["text"] as string, title = item[item.ContainsKey("title") ? "title" : "titel"] as string;
             if (String.IsNullOrWhiteSpace(text) || text.Length > 200000 || title == null || title.Length > 100 || !(item["sofie"] is bool)) throw new InvalidDataException();
             string local = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string legacy = Path.Combine(local, "Claude-uppläsning");
-            string root = Directory.Exists(legacy) ? legacy : Path.Combine(local, "Claude Reader");
+            // Match the installer and reader_paths.py without moving existing queues.
+            string root = Path.Combine(local, "Claude-uppläsning");
+            if (!Directory.Exists(root)) root = Path.Combine(local, "Claude Reader");
+            bool upgrading = Directory.Exists(root);
+            if (!upgrading) root = Path.Combine(local, "Read on Cue");
             string dir = Path.Combine(root, "browser-queue");
             Directory.CreateDirectory(dir);
             tmp = Path.Combine(dir,DateTime.UtcNow.Ticks.ToString("D19")+"-"+Guid.NewGuid().ToString("N")+".tmp");
@@ -33,7 +36,8 @@ class ReadSelection {
             if (Mutex.TryOpenExisting("ClaudeLasUppGui", out widget)) {
                 widget.Dispose();
             } else {
-                string app = Path.Combine(root, "app", "Claude-reader.exe");
+                string app = Path.Combine(root, "app", "ReadOnCue.exe");
+                if (upgrading && !File.Exists(app)) app = Path.Combine(root, "app", "Claude-reader.exe");
                 Process.Start(new ProcessStartInfo(app, "--background") {
                     WorkingDirectory = Path.GetDirectoryName(app), UseShellExecute = false, CreateNoWindow = true
                 }).Dispose();

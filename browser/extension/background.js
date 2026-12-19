@@ -15,9 +15,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     });
     if (!response?.ok) throw Error("The widget could not receive the selection.");
     await chrome.action.setBadgeText({text: ""});
-    await chrome.action.setTitle({title: "Read selection – settings"});
+    await chrome.action.setTitle({title: chrome.runtime.getManifest().action.default_title});
   } catch (error) {
     await chrome.action.setBadgeText({text: "!"});
-    await chrome.action.setTitle({title: "Read selection: " + error.message});
+    await chrome.action.setTitle({title: chrome.runtime.getManifest().name + " – " + error.message});
   }
 });

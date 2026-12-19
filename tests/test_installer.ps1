@@ -7,23 +7,36 @@ $homeBefore = $env:USERPROFILE
 $localBefore = $env:LOCALAPPDATA
 $pathBefore = $env:PATH
 try {
-    $name = if ($WithIntegrations) { 'Claude-Reader-Extras' } else { 'Claude-Reader-Test' }
+    $name = if ($WithIntegrations) { 'ReadOnCue-Extras' } else { 'ReadOnCue-Test' }
     & $CompilerPath /Q /DSmokeTest "/F$name" installer/reader.iss
     if ($LASTEXITCODE) {throw 'Could not compile the test installer'}
     $profileDir = Join-Path (Resolve-Path build) ('Test Åsa ' + [guid]::NewGuid().ToString('N'))
     $env:USERPROFILE = $profileDir
     $env:LOCALAPPDATA = Join-Path $profileDir 'Local'
-    $root = Join-Path $env:LOCALAPPDATA 'Claude Reader'
-    New-Item -ItemType Directory -Path $profileDir | Out-Null
+    $folder = if ($WithIntegrations) { 'Claude Reader' } else { 'Read on Cue' }
+    $root = Join-Path $env:LOCALAPPDATA $folder
+    $prefs = Join-Path $root 'state/reader_preferences.json'
+    $oldPlayer = Join-Path $root 'app/Claude-reader.exe'
+    New-Item -ItemType Directory -Path (Split-Path $prefs),(Split-Path $oldPlayer) | Out-Null
+    Set-Content -LiteralPath $prefs -Value '{"compact":true}'
+    Set-Content -LiteralPath $oldPlayer -Value 'synthetic previous player'
     $log = Join-Path $profileDir 'setup.log'
     $setup = (Resolve-Path "build/$name.exe").Path
     $options = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$root+'"'),('/LOG="'+$log+'"'))
-    if ($WithIntegrations) { $options += '/TASKS="claude,browser"' }
+    # Simulate the old uninstall DisplayIcon only for the upgrade case.
+    if ($WithIntegrations) { $options += '/TASKS="claude,browser"', ('/PreviousIcon="'+$oldPlayer+'"') }
     $p = Start-Process -FilePath $setup -Wait -WindowStyle Hidden -PassThru -ArgumentList $options
     if ($p.ExitCode) {throw "Setup failed ($($p.ExitCode)). See $log"}
-    foreach ($file in 'app/Claude-reader.exe','app/notices.txt','app/edge_tts-7.4.2.tar.gz',
+    if ((Test-Path $oldPlayer) -eq $WithIntegrations.IsPresent) {throw 'Unexpected legacy player cleanup'}
+    if (!(Get-Content $prefs -Raw | ConvertFrom-Json).compact) {throw 'Setup lost previous preferences'}
+    foreach ($file in 'app/ReadOnCue.exe','app/notices.txt','app/edge_tts-7.4.2.tar.gz',
             'piper-nst/piper/piper.exe','piper-nst/piper/espeak-ng-data/phondata','tools/ffmpeg.exe') {
         if (!(Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) {throw "Missing $file"}
+    }
+    foreach ($file in $setup, "$root/app/ReadOnCue.exe") {
+        if ((Get-Item -LiteralPath $file).VersionInfo.ProductName.Trim() -cne 'Read on Cue') {
+            throw "Unexpected product name in $file"
+        }
     }
     foreach ($file in 'app/TerminalBridge.exe','app/hook/ReaderHook.exe','app/browser/native-host.json',
             'app/browser/extension/manifest.json','app/browser/ReadSelection.exe') {
@@ -40,7 +53,7 @@ try {
         $command = (Get-Content $settings -Raw | ConvertFrom-Json).hooks.Stop[0].hooks[0].command
         if ($command -ne ('"' + $hook.Replace('\','/') + '"')) {throw 'Missing Stop hook'}
         '{"last_assistant_message":"This is a test.","cwd":"C:/demo","session_id":"fixture"}' | & $hook
-        $files = @(Get-ChildItem (Join-Path $profileDir 'Desktop/Claude Reader') -Filter '*.txt')
+        $files = @(Get-ChildItem (Join-Path $profileDir 'Desktop/Read on Cue') -Filter '*.txt')
         if ($LASTEXITCODE -or $files.Count -ne 1 -or (Get-Content $files[0].FullName) -notmatch 'This is a test') {
             throw 'No synthetic response'
         }
@@ -58,12 +71,9 @@ try {
     }
     & $python -B tests/smoke_speech.py $root
     if ($LASTEXITCODE) {throw 'Speech validation failed'}
-    $prefs = Join-Path $root 'state/reader_preferences.json'
-    New-Item -ItemType Directory -Force -Path (Split-Path $prefs) | Out-Null
-    Set-Content -LiteralPath $prefs -Value '{"compact":true}'
     $uninstall = (Get-ChildItem -LiteralPath $root -Filter 'unins*.exe' | Select-Object -First 1).FullName
     $p = Start-Process -FilePath $uninstall -Wait -WindowStyle Hidden -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-    if ($p.ExitCode -or (Test-Path $hook) -or (Test-Path "$root/app/Claude-reader.exe") -or
+    if ($p.ExitCode -or (Test-Path $hook) -or (Test-Path "$root/app/ReadOnCue.exe") -or
         (Test-Path "$root/tools/ffmpeg.exe") -or !(Test-Path $prefs) -or
         ($WithIntegrations -and !(Test-Path $files[0].FullName))) {
         throw 'Uninstall did not preserve the expected files'

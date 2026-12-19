@@ -22,7 +22,7 @@ SENTENCE_SILENCE = {"sv": 0.08, "en": 0.05}
 APP_DIR = Path(__file__).resolve().parent
 COMMAND_FILE = STATE_DIR / "reader.command"
 LOG_FILE = STATE_DIR / "reader.log"
-TMP = Path(tempfile.gettempdir()) / "claude_reader"
+TMP = Path(tempfile.gettempdir()) / "readoncue"
 MAX_CHUNK_LENGTH = 850
 _voice_session = ContextVar("voice_session", default=None)
 

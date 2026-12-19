@@ -1,4 +1,4 @@
-"""Use English names for new installations and preserve existing user data."""
+"""Use Read on Cue folders on first install and keep prior installations in place."""
 
 import json
 import os
@@ -6,14 +6,26 @@ import sys
 from pathlib import Path
 
 
-def existing_or_default(parent, legacy_name, name):
-    legacy = parent / legacy_name
-    return legacy if legacy.is_dir() else parent / name
+def existing_or_default(parent, *names):
+    """Prefer existing legacy directories in order, otherwise use the final name."""
+    for name in names[:-1]:
+        path = parent / name
+        if path.is_dir():
+            return path
+    return parent / names[-1]
+
+
+def response_folder(folder):
+    """An older hook can create its first response folder after player startup."""
+    if folder.name != "Read on Cue":
+        return folder
+    return existing_or_default(folder.parent, "Uppläsning", "Claude Reader", folder.name)
 
 
 LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-DATA_DIR = existing_or_default(LOCAL, "Claude-uppläsning", "Claude Reader")
-TEXT_DIR = existing_or_default(Path.home() / "Desktop", "Uppläsning", "Claude Reader")
+# Match the installer and the browser's native messaging host.
+DATA_DIR = existing_or_default(LOCAL, "Claude-uppläsning", "Claude Reader", "Read on Cue")
+TEXT_DIR = response_folder(Path.home() / "Desktop" / "Read on Cue")
 AUDIO_CACHE = existing_or_default(DATA_DIR, "ljudcache-nst-v2", "audio-cache-nst-v2")
 # Cache identities must remain stable across upgrades.
 CACHE_PREFIX = "NST-först:"

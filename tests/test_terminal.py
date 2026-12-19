@@ -41,6 +41,18 @@ class TerminalTests(unittest.TestCase):
         self.assertTrue(all(f.modified_at == 0 for f in k.values()))
         self.assertFalse(gui["list_sources"]({}))
 
+    def test_existing_hook_writes_its_first_response_after_startup(self):
+        desktop = hook.TEXT_DIR
+        with patch.object(hook, "TEXT_DIR", desktop / "Read on Cue"):
+            self.assertFalse(gui["list_sources"]())
+            previous = desktop / "Claude Reader"
+            previous.mkdir()
+            file = hook.terminal.tab_file(previous, "192:300")
+            file.write_text("Test.", encoding="utf-8")
+            [source] = gui["list_sources"]({"192:300": "Test"}).values()
+            self.assertEqual(source.file, file)
+            self.assertEqual([s.file for s in gui["list_sources"]().values()], [file])
+
     def test_rename_preserves_file_and_source_key(self):
         [key] = gui["list_sources"]({"192:300": "One tab"})
         file = gui["list_sources"]({"192:300": "One tab"})[key].file

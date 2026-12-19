@@ -1,8 +1,12 @@
 # Code signing policy
 
-Claude Reader 1.9.0 is unsigned. The project has a manual signing workflow. A SignPath Foundation certificate has not been granted to the project. Verify individual downloads on the [Releases page](https://github.com/Abbas288/claude-reader/releases).
+Read on Cue was called Claude Reader through version 1.9.1. The project has applied to the [SignPath Foundation](https://signpath.org/) for free signing of future Windows installers. **Versions 1.9.0 and 1.10.0 are unsigned.** Check the [release notes](https://github.com/Abbas288/readoncue/releases) for the status of each download.
 
-[Abbas288](https://github.com/Abbas288) maintains the project, reviews contributions and approves releases. The signing job requires a reviewed build of `main`. It can submit only the outer Windows installer. It cannot publish a release or change the repository.
+Once approved, releases signed under this program will carry the following credit.
+
+> Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)
+
+[Abbas288](https://github.com/Abbas288) is the sole committer, reviewer and signing approver. External contributions require maintainer review. Each signing request requires manual approval. The workflow can submit only the outer Windows installer built from `main` on a GitHub-hosted runner. It cannot publish a release or change the repository.
 
 ## What a signature means
 
@@ -35,6 +39,9 @@ The [SignPath Foundation](https://signpath.org/terms) offers free signing to app
 
 ## Privacy
 
-The [player guide](GUIDE.md#privacy-and-voices) describes local selections, temporary audio, Claude responses and optional cloud processing. Setup retrieves [pinned components](installer/components.txt) from their publishers. Desktop selections and pasted text use local speech. The optional Claude Code integration can send a failed voice clip's text and remaining text to Microsoft for speech synthesis. The browser extension requires separate opt-in for this fallback. See the [Microsoft privacy statement](https://www.microsoft.com/privacy/privacystatement) and [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+- **Desktop selections and pasted text** use local voices only. The player reads the selection or clipboard on request, keeps the text in memory and creates temporary audio files.
+- **Claude Code** is optional. Its Stop hook can read the local transcript and saves answers as plain text. If local speech fails, the player sends the failed clip and remaining text to [Microsoft](https://www.microsoft.com/privacy/privacystatement) for speech synthesis. This also applies to prefetch and autoplay. Leave the Claude Code integration unchecked on a new installation to avoid this behavior.
+- **Browser selections** pass the page title and selected text to the local player. Microsoft fallback is off by default and requires separate consent in the extension.
+- **Setup** downloads [third-party components](installer/components.txt) from [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement), [Hugging Face](https://huggingface.co/privacy), [PyPI](https://policies.python.org/pypi.org/Privacy-Notice/) and, if required, [Microsoft](https://www.microsoft.com/privacy/privacystatement). These links describe how each service handles download requests.
 
-Only the installer build and its build provenance are submitted for signing. The workflow uses GitHub-hosted runners and has no access to an installed user's text or audio.
+See the [player guide](GUIDE.md#privacy-and-voices) for storage locations and settings. The signing workflow can send the installer and its build provenance to [SignPath](https://signpath.io/privacy-policy). It runs on GitHub-hosted machines without access to users' local text or audio.

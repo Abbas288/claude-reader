@@ -1,15 +1,15 @@
-#define AppVersion GetStringFileInfo("..\dist\Claude-reader.exe", "ProductVersion")
+#define AppVersion GetStringFileInfo("..\dist\ReadOnCue.exe", "ProductVersion")
 #define VoiceBase "https://huggingface.co/rhasspy/piper-voices/resolve/f91ed70ea42ea6cd64ed84e69e1d005dade0b9d7/"
 #define HostKey "NativeMessagingHosts\se.upplasning.markering"
 
 [Setup]
-AppName=Claude Reader
+AppName=Read on Cue
 AppPublisher=Abbas288
-AppPublisherURL=https://github.com/Abbas288/claude-reader
+AppPublisherURL=https://github.com/Abbas288/readoncue
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
-SetupIconFile=..\Claude-reader.ico
-UninstallDisplayIcon={app}\app\Claude-reader.exe
+SetupIconFile=..\ReadOnCue.ico
+UninstallDisplayIcon={app}\app\ReadOnCue.exe
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -26,33 +26,35 @@ Compression=lzma2/fast
 SolidCompression=yes
 ArchiveExtraction=full
 ExtraDiskSpaceRequired=310000000
+; Preserve setup identity and previous task choices across the rename.
 SetupMutex=ClaudeReaderSetup
 #ifdef SmokeTest
 AppId=ClaudeReader.SmokeTest
 CreateUninstallRegKey=no
 CloseApplications=no
 OutputDir=..\build
-OutputBaseFilename=Claude-Reader-Test
+OutputBaseFilename=ReadOnCue-Test
 #else
 AppId=Abbas288.ClaudeReader
+AppMutex=ClaudeLasUppGui
 OutputDir=..\dist
-OutputBaseFilename=Claude-Reader-Setup
+OutputBaseFilename=ReadOnCue-Setup
 #endif
 
 [Messages]
-WizardSelectTasks=Set up Claude Reader
+WizardSelectTasks=Set up Read on Cue
 SelectTasksDesc=Read selected text aloud with Ctrl+Alt+R.
-SelectTasksLabel2=Setup downloads English and Swedish voices, Piper and FFmpeg (about 188 MB). Selected text stays on this PC. Choose any extras below.
+SelectTasksLabel2=Setup downloads voices and audio tools (188 MB). Desktop text stays local. Optional Claude Code saves replies locally and sends text to Microsoft if local speech fails.
 ButtonNext=&Install
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Flags: unchecked
 Name: "startup"; Description: "Start when I sign in"; Flags: unchecked
-Name: "claude"; Description: "Claude Code - add a Stop hook (Microsoft voice fallback)"; GroupDescription: "Optional integrations"; Flags: unchecked
+Name: "claude"; Description: "Claude Code - add a Stop hook and allow Microsoft fallback"; GroupDescription: "Optional integrations"; Flags: unchecked
 Name: "browser"; Description: "Prepare the Edge and Chrome extension (requires Load unpacked)"; Flags: unchecked
 
 [Files]
-Source: "..\dist\Claude-reader.exe"; DestDir: "{app}\app"; Flags: ignoreversion
+Source: "..\dist\ReadOnCue.exe"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "components.txt"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "..\build\notices.txt"; DestDir: "{app}\app"; Flags: ignoreversion
@@ -68,24 +70,27 @@ Source: "{tmp}\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe"; DestDir: "
 
 #ifndef SmokeTest
 [Icons]
-Name: "{userprograms}\Claude Reader"; Filename: "{app}\app\Claude-reader.exe"
-Name: "{userdesktop}\Claude Reader"; Filename: "{app}\app\Claude-reader.exe"; Tasks: desktopicon
-Name: "{userstartup}\Claude Reader"; Filename: "{app}\app\Claude-reader.exe"; Parameters: "--background"; Tasks: startup
+Name: "{userprograms}\Read on Cue"; Filename: "{app}\app\ReadOnCue.exe"
+Name: "{userdesktop}\Read on Cue"; Filename: "{app}\app\ReadOnCue.exe"; Tasks: desktopicon
+Name: "{userstartup}\Read on Cue"; Filename: "{app}\app\ReadOnCue.exe"; Parameters: "--background"; Tasks: startup
 
 [Run]
-Filename: "{app}\app\Claude-reader.exe"; Parameters: "--welcome"; Flags: nowait skipifsilent
+Filename: "{app}\app\ReadOnCue.exe"; Parameters: "--welcome"; Flags: nowait skipifsilent
 Filename: "{app}\app\browser\extension"; Flags: shellexec nowait skipifsilent; Tasks: browser
 #endif
 
 [Code]
 var
   Downloads: TDownloadWizardPage;
+  PreviousIcon: String;
 
 function InstallRoot(Param: String): String;
 begin
   Result := ExpandConstant('{localappdata}\Claude-uppl' + #228 + 'sning');
   if not DirExists(Result) then
     Result := ExpandConstant('{localappdata}\Claude Reader');
+  if not DirExists(Result) then
+    Result := ExpandConstant('{localappdata}\Read on Cue');
 end;
 
 procedure InitializeWizard;
@@ -168,15 +173,20 @@ begin
   end;
 end;
 
+#ifdef SmokeTest
+procedure CheckTestProfile;
+begin
+  if (CompareText(ExpandConstant('{app}'), GetEnv('USERPROFILE') + '\Local\Claude Reader') <> 0) and
+     (CompareText(ExpandConstant('{app}'), GetEnv('USERPROFILE') + '\Local\Read on Cue') <> 0) then
+    RaiseException('The test installation must use its synthetic profile.');
+end;
+#endif
+
 procedure ConfigureClaude(Enable: Boolean);
 var
   Hook, Mode, Action: String;
   ExitCode: Integer;
 begin
-#ifdef SmokeTest
-  if CompareText(ExpandConstant('{app}'), GetEnv('USERPROFILE') + '\Local\Claude Reader') <> 0 then
-    RaiseException('The test installation must use its synthetic profile.');
-#endif
   Hook := ExpandConstant('{app}\app\hook\ReaderHook.exe');
   if not FileExists(Hook) then Exit;
   if Enable then begin
@@ -211,15 +221,15 @@ begin
       mbError, MB_OK, IDOK);
 end;
 
-procedure RemoveUncheckedShortcut(const Task, Link: String);
+procedure RemoveOwnedShortcut(const Link, Target: String);
 var
   Shell, Shortcut: Variant;
 begin
-  if WizardIsTaskSelected(Task) or not FileExists(Link) then Exit;
+  if not FileExists(Link) then Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(Link);
-    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\app\Claude-reader.exe')) = 0 then
+    if CompareText(Shortcut.TargetPath, Target) = 0 then
       DeleteFile(Link);
   except
     Log('Could not verify an existing shortcut. Keeping it.');
@@ -228,12 +238,35 @@ end;
 #endif
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Player: String;
 begin
+  if CurStep = ssInstall then begin
+    { Remember the previous registration before Setup replaces it. }
+#ifdef SmokeTest
+    CheckTestProfile;
+    PreviousIcon := ExpandConstant('{param:PreviousIcon|}');
+#else
+    RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbas288.ClaudeReader_is1',
+      'DisplayIcon', PreviousIcon);
+#endif
+  end;
   if CurStep <> ssPostInstall then Exit;
   ConfigureClaude(WizardIsTaskSelected('claude'));
+  Player := ExpandConstant('{app}\app\ReadOnCue.exe');
+  if FileExists(Player) and (CompareText(PreviousIcon, ExpandConstant('{app}\app\Claude-reader.exe')) = 0) then begin
 #ifndef SmokeTest
-  RemoveUncheckedShortcut('startup', ExpandConstant('{userstartup}\Claude Reader.lnk'));
-  RemoveUncheckedShortcut('desktopicon', ExpandConstant('{userdesktop}\Claude Reader.lnk'));
+    RemoveOwnedShortcut(ExpandConstant('{userprograms}\Claude Reader.lnk'), PreviousIcon);
+    RemoveOwnedShortcut(ExpandConstant('{userstartup}\Claude Reader.lnk'), PreviousIcon);
+    RemoveOwnedShortcut(ExpandConstant('{userdesktop}\Claude Reader.lnk'), PreviousIcon);
+#endif
+    DeleteFile(PreviousIcon);
+  end;
+#ifndef SmokeTest
+  if not WizardIsTaskSelected('startup') then
+    RemoveOwnedShortcut(ExpandConstant('{userstartup}\Read on Cue.lnk'), Player);
+  if not WizardIsTaskSelected('desktopicon') then
+    RemoveOwnedShortcut(ExpandConstant('{userdesktop}\Read on Cue.lnk'), Player);
   BrowserHost('Google\Chrome', WizardIsTaskSelected('browser'));
   BrowserHost('Microsoft\Edge', WizardIsTaskSelected('browser'));
   if WizardIsTaskSelected('browser') then
@@ -245,6 +278,9 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep <> usUninstall then Exit;
+#ifdef SmokeTest
+  CheckTestProfile;
+#endif
   ConfigureClaude(False);
 #ifndef SmokeTest
   BrowserHost('Google\Chrome', False);

@@ -1,4 +1,4 @@
-# Build and test Claude Reader
+# Build and test Read on Cue
 
 For normal use, [download the installer](README.md). These instructions are for contributors.
 
@@ -15,7 +15,7 @@ python -m pip install -r requirements.txt
 .\build.ps1
 ```
 
-The build produces `dist\Claude-reader.exe`, `TerminalBridge.exe`, `SelectionBridge.exe` and `browser\ReadSelection.exe`. The player bundles its Python runtime and `SelectionBridge.exe`. The manually installed Python hook uses your Python installation.
+The build produces `dist\ReadOnCue.exe`, `TerminalBridge.exe`, `SelectionBridge.exe` and `browser\ReadSelection.exe`. The player bundles its Python runtime and `SelectionBridge.exe`. The manually installed Python hook uses your Python installation.
 
 ## Create the Windows installer
 
@@ -26,7 +26,7 @@ $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 .\build.ps1 -Installer -CompilerPath $compiler
 ```
 
-The output is `dist\Claude-Reader-Setup.exe`. The installer packages the player, optional standalone Stop hook, browser host and extension. The build collects license notices and downloads the matching edge-tts source archive. Setup fetches the external speech tools and models from the [pinned locations](installer/reader.iss) with SHA-256 verification.
+The output is `dist\ReadOnCue-Setup.exe`. The installer packages the player, optional standalone Stop hook, browser host and extension. The build collects license notices and downloads the matching edge-tts source archive. Setup fetches the external speech tools and models from the [pinned locations](installer/reader.iss) with SHA-256 verification.
 
 The local build is unsigned. Run `./tests/test_signing.ps1` after building to exercise the verification checks. See the [code signing policy](SIGNING.md) for the manual GitHub workflow.
 
@@ -64,7 +64,7 @@ The remainder applies only to a manual setup without the installer.
 Download [Piper for Windows x64, release 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2). Download both the `.onnx` model and `.onnx.json` configuration for [Swedish NST medium](https://huggingface.co/rhasspy/piper-voices/tree/main/sv/sv_SE/nst/medium) and [US English Lessac medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). Keep the DLLs and language data from the Piper archive alongside the executable.
 
 ```text
-%LOCALAPPDATA%\Claude Reader\piper-nst\
+%LOCALAPPDATA%\Read on Cue\piper-nst\
   piper\
     piper.exe
     espeak-ng-data\
@@ -80,17 +80,21 @@ Download [Piper for Windows x64, release 2023.11.14-2](https://github.com/rhassp
 For a fresh installation, copy the player, hook, speech rules and terminal bridge to your profile.
 
 ```powershell
-$app = Join-Path $env:LOCALAPPDATA 'Claude Reader\app'
+$app = Join-Path $env:LOCALAPPDATA 'Read on Cue\app'
 $hooks = Join-Path $env:USERPROFILE '.claude\hooks'
 New-Item -ItemType Directory -Force -Path $app,$hooks | Out-Null
-Copy-Item dist\Claude-reader.exe -Destination $app
+Copy-Item dist\ReadOnCue.exe -Destination $app
 Copy-Item reader_hook.py,reader_paths.py,speech_sv.json,speech_en.json,terminal_tabs.py,TerminalBridge.exe -Destination $hooks
-Start-Process (Join-Path $app 'Claude-reader.exe')
+Start-Process (Join-Path $app 'ReadOnCue.exe')
 ```
 
 ### Updating an existing installation
 
-Close the player and back up the existing app and hook files. To upgrade from 1.5 or later, replace the player executable, including any desktop copy. The browser extension and Claude hook are unchanged. If running from source, keep `tempo_audio.py`, `desktop_selection.py`, `speed_wheel.py` and the compiled `SelectionBridge.exe` beside `reader_widget.pyw`.
+For an installer-managed upgrade, run Setup over the existing installation. Keep the original application ID and native messaging host ID so Windows and the browser recognize the upgrade.
+
+For manual installations, close the player and back up the existing app and hook files. Keep the original data directory (`Claude-uppläsning` or `Claude Reader` under `%LOCALAPPDATA%`). Copy `ReadOnCue.exe` into its `app` folder, update desktop copies and repoint shortcuts from `Claude-reader.exe`. Update `reader_paths.py` beside the manual hook. If you use the extension, run `browser/install.ps1` again and reload it. Confirm the new player launches before retiring the old executable.
+
+If running from source, keep `tempo_audio.py`, `desktop_selection.py`, `speed_wheel.py` and the compiled `SelectionBridge.exe` beside `reader_widget.pyw`.
 
 For versions before 1.5, also copy both updated speech rule files and `reader_hook.py` to the hooks directory. Previously cached audio uses the old timing. The player regenerates it once for sources with prefetch enabled.
 
@@ -127,7 +131,7 @@ Open an interactive Claude Code session in Windows Terminal and complete a promp
 
 1. Run `.\browser\install.ps1` in PowerShell 7. It copies the extension files and registers the Native Messaging host for the current Windows user in Edge and Chrome.
 2. Open `edge://extensions` or `chrome://extensions`, enable developer mode and select **Load unpacked**.
-3. Choose the directory printed by the installer, normally `%LOCALAPPDATA%\Claude Reader\browser\extension`. Select text on a webpage and right-click **Read selection**.
+3. Choose the directory printed by the installer, normally `%LOCALAPPDATA%\Read on Cue\browser\extension`. Select text on a webpage and right-click **Read selection**.
 
 The public key in the extension manifest keeps its ID stable for the local host registration.
 

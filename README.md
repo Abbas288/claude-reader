@@ -1,13 +1,15 @@
-# Claude Reader
+# Read on Cue
 
-Read selected text aloud in Swedish or English on Windows 11. The small player stays on top so you can pause, rewind or change speed without switching apps.
+Select text and press **Ctrl+Alt+R** to hear it in Swedish or English on Windows 11. The compact player stays on top so you can pause, rewind or change speed without switching apps.
 
-**[Download Claude Reader for Windows 11 x64](https://github.com/Abbas288/claude-reader/releases/latest/download/Claude-Reader-Setup.exe)** · [Release notes and checksums](https://github.com/Abbas288/claude-reader/releases/latest)
+**[Download Read on Cue for Windows 11 x64](https://github.com/Abbas288/readoncue/releases/latest/download/ReadOnCue-Setup.exe)** · [Release notes and checksums](https://github.com/Abbas288/readoncue/releases/latest) · [Code signing policy](SIGNING.md)
 
-1. Run **Claude-Reader-Setup.exe** and click **Install**. Leave the extras unchecked to get started.
+Read on Cue was previously called **Claude Reader**. You can upgrade in place.
+
+1. Run **ReadOnCue-Setup.exe** and click **Install**. Leave the extras unchecked to get started.
 2. Select a paragraph in an app such as Notepad and press **Ctrl+Alt+R**. Keep that app focused while the reader grabs the text.
 
-Setup downloads about 188 MB for both voices and the audio tools. It verifies the downloads, adds Claude Reader to Start and opens the player. If the Microsoft Visual C++ runtime is missing, Windows may ask for permission to install it. The installer is unsigned.
+Setup downloads and verifies about 188 MB for both voices and the audio tools, adds the player to Start and opens it. If the Microsoft Visual C++ runtime is missing, Windows may ask for permission to install it. The installer is unsigned.
 
 You can read selections offline. No Claude account, browser extension, API key or separate Python installation is required.
 
@@ -31,8 +33,10 @@ You can select these during installation or run Setup again later.
 
 ## Updates and removal
 
-Quit the player and run the [latest installer](https://github.com/Abbas288/claude-reader/releases/latest/download/Claude-Reader-Setup.exe). To remove it, use **Settings → Apps → Installed apps → Claude Reader**. Saved responses and preferences stay on your PC. Remove a manually loaded browser extension in the browser.
+Quit the player and run the [latest installer](https://github.com/Abbas288/readoncue/releases/latest). Read on Cue reuses the existing installation and data folders. If you use the unpacked browser extension, reload it after upgrading.
 
-[Build and test from source](BUILD.md) · [Code signing policy](SIGNING.md) · [MIT license](LICENSE) · [Third-party components](installer/components.txt)
+To remove the player, open **Settings → Apps → Installed apps** and look for **Read on Cue** or the previous name. Saved responses and preferences stay on your PC. Remove a manually loaded browser extension in the browser.
+
+[Build and test from source](BUILD.md) · [Privacy](SIGNING.md#privacy) · [MIT license](LICENSE) · [Third-party components](installer/components.txt)
 
 This is an independent community project.

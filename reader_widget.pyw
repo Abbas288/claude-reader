@@ -1,4 +1,4 @@
-"""Floating player for the latest Claude Code response."""
+"""Read on Cue player for desktop selections, browser text and Claude Code responses."""
 
 import asyncio
 import ctypes
@@ -35,6 +35,7 @@ import tempo_audio
 from widget_surface import MINI, NORMAL, WidgetSurface, ViewState, menu_icon_data, round_popup
 from speed_wheel import SPEEDS, SpeedWheel
 
+APP_NAME = "Read on Cue"
 PREFERENCES = reader_paths.STATE_DIR / "reader_preferences.json"
 SELECTION_LIMIT = desktop_selection.LIMIT
 CLIPBOARD_KEY = "web-local:clipboard"
@@ -1018,10 +1019,11 @@ class Source(NamedTuple):
 
 
 def list_sources(tabs=None):
+    folder = reader_paths.response_folder(reader_hook.TEXT_DIR)
     if tabs is not None:
         result = {}
         for tab, name in tabs.items():
-            file = terminal.tab_file(reader_hook.TEXT_DIR, tab)
+            file = terminal.tab_file(folder, tab)
             try:
                 stat = file.stat()
                 timestamp, identity = stat.st_mtime, stat.st_ino
@@ -1036,13 +1038,13 @@ def list_sources(tabs=None):
         count = Counter(k.previous_key for k in result.values() if k.previous_key is not None)
         unique = {key for key, n in count.items() if n == 1}
         if unique:
-            fallback_responses = file_sources(unique)
+            fallback_responses = file_sources(folder, unique)
             for key, source in result.items():
                 fallback = fallback_responses.get(source.previous_key)
                 if fallback is not None and fallback.modified_at > source.modified_at:
                     result[key] = source._replace(file=fallback.file, modified_at=fallback.modified_at, file_id=fallback.file_id)
         return result
-    result = file_sources()
+    result = file_sources(folder)
     latest = {}
     for key, source in result.items():
         if key.startswith("@"):
@@ -1054,11 +1056,11 @@ def list_sources(tabs=None):
     }
 
 
-def file_sources(sessions=None):
+def file_sources(folder, sessions=None):
     """Find the latest file for each source key, even after a rename."""
     result = {}
     pattern = "*.txt" if sessions is None else "*--*.txt"
-    for file in reader_hook.TEXT_DIR.glob(pattern):
+    for file in folder.glob(pattern):
         name = key = file.stem
         session = re.fullmatch(r"(.+)--([a-f0-9]{24})", name)
         if session:
@@ -1167,8 +1169,8 @@ class Controller:
         self._cursor = "hand2"
         self.root.configure(cursor=self._cursor)
         self.hand_cursor = user32.LoadCursorW(None, 32649)  # IDC_HAND
-        self.root.title("Claude Reader")
-        icon = Path(__file__).with_name("Claude-reader.ico")
+        self.root.title(APP_NAME)
+        icon = APP_DIR / "ReadOnCue.ico"
         if icon.is_file():
             self.root.iconbitmap(default=str(icon))
         self.root.overrideredirect(True)
@@ -2717,8 +2719,9 @@ class Controller:
             menu.destroy()
 
     def open_folder(self):
-        reader_hook.TEXT_DIR.mkdir(parents=True, exist_ok=True)
-        os.startfile(reader_hook.TEXT_DIR)
+        folder = reader_paths.response_folder(reader_hook.TEXT_DIR)
+        folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(folder)
 
     def shutdown(self):
         self._closing = True
@@ -2906,7 +2909,7 @@ if __name__ == "__main__":
             reader_hook.log(f"Could not start widget: {error!r}")
             if not {"--background", "--bakgrund"}.intersection(sys.argv):
                 user32.MessageBoxW(None, f"Could not start playback. See {reader_hook.LOG_FILE}",
-                                   "Claude Reader", 0x10)
+                                   APP_NAME, 0x10)
             sys.exit(1)
     elif ACTIVATE and not {"--background", "--bakgrund"}.intersection(sys.argv):
         kernel.SetEvent(ACTIVATE)
