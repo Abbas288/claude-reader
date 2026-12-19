@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$TestsOnly)
+param([switch]$TestsOnly, [switch]$Installer, [string]$CompilerPath = 'ISCC.exe')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -17,6 +17,16 @@ try {
     python -m PyInstaller --noconfirm --onefile --windowed --name Claude-reader --icon Claude-reader.ico --add-binary "SelectionBridge.exe:." --add-data "Claude-reader.ico:." --add-data "speech_sv.json:." --add-data "speech_en.json:." --collect-data edge_tts --version-file version.txt reader_widget.pyw
     if ($LASTEXITCODE) { throw 'Application build failed.' }
     Get-Item dist/Claude-reader.exe
+    if ($Installer) {
+        python -B installer/notices.py
+        if ($LASTEXITCODE) { throw 'Could not collect third-party notices.' }
+        # A folder build avoids extracting a Python runtime on every Claude response.
+        python -m PyInstaller --noconfirm --onedir --console --name ReaderHook --icon Claude-reader.ico --add-data "speech_sv.json:." --add-data "speech_en.json:." --exclude-module edge_tts --exclude-module aiohttp hook_entry.py
+        if ($LASTEXITCODE) { throw 'Stop hook build failed.' }
+        & $CompilerPath /Q installer/reader.iss
+        if ($LASTEXITCODE) { throw 'Setup build failed.' }
+        Get-Item dist/Claude-Reader-Setup.exe
+    }
 } finally {
     Pop-Location
 }

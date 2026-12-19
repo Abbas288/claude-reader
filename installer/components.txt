@@ -1,0 +1,25 @@
+Claude Reader
+https://github.com/Abbas288/claude-reader
+The MIT license in this folder covers the project's own code.
+
+Setup downloads these third-party components directly from their publishers.
+Their own terms apply. The versions and SHA-256 values are in installer/reader.iss.
+
+Piper for Windows 2023.11.14-2 and its bundled libraries
+https://github.com/rhasspy/piper/releases/tag/2023.11.14-2
+https://github.com/rhasspy/piper/blob/2023.11.14-2/LICENSE.md
+https://github.com/espeak-ng/espeak-ng
+https://github.com/microsoft/onnxruntime
+
+Piper voices and training data information
+https://huggingface.co/rhasspy/piper-voices/blob/f91ed70ea42ea6cd64ed84e69e1d005dade0b9d7/sv/sv_SE/nst/medium/MODEL_CARD
+https://huggingface.co/rhasspy/piper-voices/blob/f91ed70ea42ea6cd64ed84e69e1d005dade0b9d7/en/en_US/lessac/medium/MODEL_CARD
+
+FFmpeg 9.0.2 (GPL version 3 or later). The app runs FFmpeg as a separate process.
+https://pypi.org/project/imageio-ffmpeg/0.8.2/
+https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2
+https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+https://www.gnu.org/licenses/gpl-3.0.html
+
+Microsoft Visual C++ Redistributable (only if missing)
+https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist

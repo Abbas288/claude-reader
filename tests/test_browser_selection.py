@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import os
 import struct
@@ -21,6 +23,16 @@ class LocalVoice(unittest.IsolatedAsyncioTestCase):
 
 
 class Selection(unittest.TestCase):
+    def test_setup_registers_only_the_bundled_extension(self):
+        browser = stage / "browser"
+        host = json.loads((browser / "native-host.json").read_text("utf-8"))
+        manifest = json.loads((browser / "extension/manifest.json").read_text("utf-8"))
+        digest = hashlib.sha256(base64.b64decode(manifest["key"])).hexdigest()[:32]
+        extension_id = "".join(chr(ord("a") + int(n, 16)) for n in digest)
+        self.assertEqual(host["allowed_origins"], [f"chrome-extension://{extension_id}/"])
+        self.assertEqual(host["path"], "ReadSelection.exe")
+        self.assertIn(host["name"], (browser / "extension/background.js").read_text("utf-8"))
+
     def test_native_message_to_source_menu_and_back(self):
         self.check_selection("title", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/", "--parent-window=0")
 

@@ -1,0 +1,7 @@
+{
+  "name": "se.upplasning.markering",
+  "description": "Read a selection with Claude Reader",
+  "path": "ReadSelection.exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://cldfoeaoejekkifijhkjjmceafligbdp/"]
+}
