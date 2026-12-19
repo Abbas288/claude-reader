@@ -2297,18 +2297,22 @@ class Controller:
         status_labels = {"off": "Off", "on": "Waiting for text", "loading": "Preparing",
                          "playable": "Playable", "ready": "Ready", "error": "Failed"}
         icons = {}
-        for shape in ("tools", "download", *status_labels):
+        for shape in ("expand", "collapse", "download", *status_labels):
             color = "#bbbbbb" if shape in ("download", "off", "on") else "#ffffff"
             icons[shape] = tk.PhotoImage(master=menu, data=menu_icon_data(shape, self.scale, color), format="png")
         attach_menu_tip, hide_menu_tip = self._menu_tips(menu)
 
-        more = tk.Button(table, text="Tools", image=icons["tools"], command=lambda: toggle_tools(),
-                         cursor="hand2", relief="flat", bg=selection if actions else bg,
+        def update_tools_button():
+            more.configure(text="Hide tools" if actions else "Show tools",
+                           image=icons["collapse" if actions else "expand"], bg=selection if actions else bg)
+
+        more = tk.Button(table, command=lambda: toggle_tools(), cursor="hand2", relief="flat",
                          activebackground=pressed_color, highlightthickness=1, highlightbackground=bg,
                          highlightcolor="#8c8c8c", width=round(24*self.scale), height=round(14*self.scale)-2, bd=0)
+        update_tools_button()
         more.grid(row=0, column=0, sticky="w")
         more.bind("<Return>", lambda e: toggle_tools())
-        attach_menu_tip(more, lambda: ("Hide" if actions else "Show") + " tools · Shift+F10", focus_tip=True)
+        attach_menu_tip(more, lambda: more.cget("text") + " · Shift+F10", focus_tip=True)
         prefetch = tk.Label(table, text="Prefetch", image=icons["download"], bg=bg, bd=0, pady=icon_margin)
         prefetch.grid(row=0, column=1, sticky="ew")
         attach_menu_tip(prefetch, self.audio_status_text)
@@ -2537,7 +2541,7 @@ class Controller:
             nonlocal actions, via_hover, remove
             hide_menu_tip()
             actions = not actions
-            more.configure(bg=selection if actions else bg)
+            update_tools_button()
             if via_hover:
                 via_hover = False
                 more.focus_force()

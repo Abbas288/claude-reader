@@ -494,6 +494,29 @@ class SourceSelection(ControllerTest):
         self.assertFalse(tip.winfo_exists())
         self.assertFalse(self.error)
 
+    def test_tools_chevron_tracks_the_panel_at_each_scale(self):
+        k = self.k
+        for dpi in (96, 120, 144, 168, 192):
+            with self.subTest(dpi=dpi), patch.object(gui["user32"], "GetDpiForWindow", return_value=dpi):
+                k.close_menu(k.menu)
+                k.rescale()
+                k.open_menu(actions=True)
+                k.root.update()
+                table = k.menu.winfo_children()[0].winfo_children()[0]
+                toggle = table.grid_slaves(row=0, column=0)[0]
+                size = toggle.winfo_reqwidth(), toggle.winfo_reqheight()
+                for expanded in (True, False, True):
+                    image = str(toggle.cget("image"))
+                    side = toggle.tk.call("image", "width", image)
+                    center = [y for y in range(side) if not toggle.tk.getboolean(
+                        toggle.tk.call(image, "transparency", "get", side // 2, y))]
+                    self.assertTrue(center)
+                    self.assertEqual(sum(center) / len(center) < (side - 1) / 2, expanded)
+                    self.assertEqual(toggle.cget("text"), "Hide tools" if expanded else "Show tools")
+                    self.assertEqual((toggle.winfo_reqwidth(), toggle.winfo_reqheight()), size)
+                    toggle.invoke()
+        self.assertFalse(self.error)
+
     def test_tools_toggle_in_place_without_losing_source_or_keyboard_focus(self):
         k = self.k
         k.close_menu(k.menu)
@@ -512,6 +535,7 @@ class SourceSelection(ControllerTest):
         more = table.grid_slaves(row=0, column=0)[0]
         self.assertIsInstance(more, tk.Button)
         self.assertTrue(more.cget("image"))
+        collapsed = str(more.cget("image"))
         self.assertTrue(more.bind("<Return>"))
         self.assertTrue(more.bind("<FocusIn>"))
         self.assertIn("<Shift-F10>", bindings)
@@ -529,6 +553,7 @@ class SourceSelection(ControllerTest):
             self.assertEqual(bindings["<Shift-F10>"](None), "break")
             k.root.update()
             self.assertIn("Paste", tools())
+            self.assertNotEqual(str(more.cget("image")), collapsed)
             self.assertIs(self.button("Report 15"), focused)
             self.assertEqual(view, surface.yview())
             self.assertIs(k.menu, menu)
@@ -536,6 +561,7 @@ class SourceSelection(ControllerTest):
             more.invoke()
             k.root.update()
             self.assertFalse(tools())
+            self.assertEqual(str(more.cget("image")), collapsed)
             self.assertEqual(view, surface.yview())
         self.assertEqual(k.selected, self.other)
         self.assertFalse(self.error)

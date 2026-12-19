@@ -12,14 +12,14 @@ The app must expose selected text through Windows UI Automation. Password fields
 
 ## What you can do
 
-- Hover over the arrow to pick a source, or click it to cycle through sources. Select **…** in the list to show or hide tools. Right-click the arrow to open the list with tools visible.
+- Hover over the player arrow to pick a source, or click it to cycle through sources. The chevron at the top left of the list points down to show tools and up to hide them. Right-click the player arrow to open the list with tools visible.
 - Pause and resume, jump ten seconds in either direction, and adjust playback from 0.75× to 2× while preserving voice pitch. A ring around Play shows progress once the duration is known.
 - Right-click Play to pause, resume, skip or change speed. Scroll over the speed wheel, drag it sideways or click a neighboring speed. Click the center to reset to 1×. Click or drag the timeline to seek within the available audio, even while paused. A time such as **0:20+** means the first 20 seconds are ready and more audio is coming.
 - Choose **Auto**, **SV** or **EN** in the same menu. Auto looks for common words and abbreviations locally and picks one voice per response or selection. Ambiguous text defaults to Swedish. Override it for short or mixed text. Overrides apply to the current source, and browser overrides last only for that selection. Switching voices keeps the pause state and elapsed time, though the spoken words at that time may differ.
 - Switch Claude tabs or quit and reopen the player. Press Play to resume one of the last 16 unfinished Claude responses. Bookmarks store a source ID, timestamp, text hash and playback position. A changed answer starts at the beginning. Browser positions last only until you quit.
 - Enable prefetch per source or turn on autoplay for the selected source. In the download column, a clock means preparing, a play symbol means playback can start, a check means ready and an exclamation mark indicates a failure. Hover for details.
 - Select text in Edge or Chrome and choose **Read selection**. Return to the previous source to resume paused audio.
-- Copy text from any app, press **Ctrl+Alt+U**, then **Ctrl+V**. The clipboard button under **…** does the same. Each paste replaces the previous Clipboard selection. Empty or oversized pastes leave playback alone. To remove a temporary selection and its audio, select it and use the trash icon under **…** or press **Delete** on its row.
+- Copy text from any app, press **Ctrl+Alt+U**, then **Ctrl+V**. The clipboard button in the tools panel does the same. Each paste replaces the previous Clipboard selection. Empty or oversized pastes leave playback alone. To remove a temporary selection and its audio, select it and use the trash icon in the tools panel or press **Delete** on its row.
 
 ## Playback speed
 
