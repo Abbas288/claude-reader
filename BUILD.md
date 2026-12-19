@@ -28,6 +28,8 @@ $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 
 The output is `dist\Claude-Reader-Setup.exe`. The installer packages the player, optional standalone Stop hook, browser host and extension. The build collects license notices and downloads the matching edge-tts source archive. Setup fetches the external speech tools and models from the [pinned locations](installer/reader.iss) with SHA-256 verification.
 
+The local build is unsigned. Run `./tests/test_signing.ps1` after building to exercise the verification checks. See the [code signing policy](SIGNING.md) for the manual GitHub workflow.
+
 ## Tests
 
 With the virtual environment activated, build the three helpers and run the test suite. Tests use synthetic text, mocked speech and hidden windows. The selection test uses an invisible WPF window and a private Windows message queue. It never registers global shortcuts. The pitch test uses FFmpeg to process a 440 Hz tone at all six speeds without playing it through the speakers.

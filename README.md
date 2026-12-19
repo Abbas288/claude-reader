@@ -33,6 +33,6 @@ You can select these during installation or run Setup again later.
 
 Quit the player and run the [latest installer](https://github.com/Abbas288/claude-reader/releases/latest/download/Claude-Reader-Setup.exe). To remove it, use **Settings → Apps → Installed apps → Claude Reader**. Saved responses and preferences stay on your PC. Remove a manually loaded browser extension in the browser.
 
-[Build and test from source](BUILD.md) · [MIT license](LICENSE) · [Third-party components](installer/components.txt)
+[Build and test from source](BUILD.md) · [Code signing policy](SIGNING.md) · [MIT license](LICENSE) · [Third-party components](installer/components.txt)
 
 This is an independent community project.

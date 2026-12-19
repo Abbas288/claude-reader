@@ -38,9 +38,10 @@ class PackagedHook(unittest.TestCase):
 
 class ClaudeIntegration(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # A Windows temp path can contain '~' even when the install path does not.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="reader~")))
         self.settings = root / ".claude" / "settings.json"
-        self.exe = root / "Åsa Smith" / "Claude Reader" / "ReaderHook.exe"
+        self.exe = Path("C:/Users/Åsa Smith/Claude Reader/ReaderHook.exe")
         self.command = {"type": "command", "command": f'"{self.exe.as_posix()}"'}
 
     def write(self, data):

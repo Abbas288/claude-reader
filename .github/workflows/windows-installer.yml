@@ -1,0 +1,97 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Request a SignPath signature after the tests pass
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Install build dependencies
+        run: python -m pip install --only-binary=":all:" -r requirements.txt
+      - name: Build and test the installer
+        id: build
+        shell: pwsh
+        run: |
+          $compiler = & ./installer/runner-tools.ps1
+          & ./build.ps1 -Installer -CompilerPath $compiler
+          python -B tests/run_hidden.py
+          if ($LASTEXITCODE) { throw 'Player tests failed' }
+          & ./tests/test_signing.ps1
+          $version = (Get-Item dist/Claude-Reader-Setup.exe).VersionInfo.ProductVersion.Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected installer version' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Preserve the unsigned build for review
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installer
+          path: dist/Claude-Reader-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: build
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    environment: signing
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: installer
+      - name: Request manual signing approval
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+          parameters: |
+            version: "${{ needs.build.outputs.version }}"
+      - name: Check the signature before computing the public checksum
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          EXPECTED_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          $checksum = & ./installer/verify-signature.ps1 -Path signed/Claude-Reader-Setup.exe -Version $env:RELEASE_VERSION -Publisher $env:EXPECTED_PUBLISHER
+          Set-Content -LiteralPath signed/SHA256SUMS.txt -Value $checksum -Encoding ascii
+      - name: Save verified files for manual release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-installer
+          path: |
+            signed/Claude-Reader-Setup.exe
+            signed/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
